@@ -19,6 +19,7 @@ public class LlmProviderProperties {
     private String configYamlPath;
     private String configEnvPath;
     private SecurityConfig security = new SecurityConfig();
+    private boolean usePropertiesOnly = false;
 
     @Data
     public static class ProviderConfig {

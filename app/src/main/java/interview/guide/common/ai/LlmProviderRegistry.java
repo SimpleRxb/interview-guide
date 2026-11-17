@@ -350,7 +350,7 @@ public class LlmProviderRegistry {
     }
 
     private ProviderSnapshot loadProviderOrThrow(String providerId) {
-        if (providerRepository == null) {
+        if (properties.isUsePropertiesOnly() || providerRepository == null) {
             return loadProviderFromPropertiesOrThrow(providerId);
         }
         LlmProviderEntity entity = providerRepository.findById(providerId)
