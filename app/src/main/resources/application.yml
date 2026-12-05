@@ -46,10 +46,10 @@ spring:
 
   # PostgreSQL数据库配置
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:interview_guide}
-    username: ${POSTGRES_USER:postgres}
+    url: jdbc:postgresql://192.168.31.177:5432/interview_guide
+    username: "simple_rxb"
     # 与 docker-compose.dev.yml 中 postgres 服务默认一致（本地只起依赖容器 + bootRun 时无需改）
-    password: ${POSTGRES_PASSWORD:123456}
+    password: "20021206"
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -78,9 +78,9 @@ spring:
     redisson:
       config: |
         singleServerConfig:
-          address: "redis://${REDIS_HOST:localhost}:${REDIS_PORT:6379}"
+          address: "redis://192.168.31.177:6379"
           # 不加引号：REDIS_PASSWORD 未配置时解析为空，YAML 得到 null 即跳过 AUTH，兼容无密码的本地 Redis
-          password: ${REDIS_PASSWORD:}
+          password: "123456"
           database: ${REDIS_DATABASE:0}
           connectionMinimumIdleSize: 10
           connectionPoolSize: 64
@@ -110,7 +110,7 @@ app:
     embedding-dimensions: ${APP_AI_EMBEDDING_DIMENSIONS:1024}
     use-properties-only: true
     security:
-      api-key-encryption-key: ${APP_AI_CONFIG_ENCRYPTION_KEY:}
+      api-key-encryption-key: "ff394f4bfe3c3fa66afa4df6bd4244915369f554063d39e8e8ef845ace4ce704"
       require-encryption-key: ${APP_AI_CONFIG_REQUIRE_ENCRYPTION_KEY:true}
       allow-fallback-encryption-key: ${APP_AI_CONFIG_ALLOW_FALLBACK_ENCRYPTION_KEY:false}
     # 运行时可写的 Provider 配置落点（与 classpath 主 application.yml 隔离）。
@@ -122,8 +122,8 @@ app:
     providers:
       dashscope:
         base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-        api-key: ${AI_BAILIAN_API_KEY}
-        model: ${AI_MODEL:qwen3.5-flash}
+        api-key: "sk-ws-H.XIRHPHX.XTQL.MEUCIDAh76n84s9hamLRDI438U67j71LH5JGJU-KcntlazMXAiEA_eE-DygyEx-fS_1G4dU8GzozdnHfPifyTRO_0djjXnA"
+        model: "qwen4-max"
         embedding-model: text-embedding-v3
         embedding-dimensions: 1024
         supports-embedding: true
@@ -222,14 +222,14 @@ app:
 
   # RustFS (S3兼容) 存储配置
   storage:
-    endpoint: ${APP_STORAGE_ENDPOINT:http://localhost:9000}
-    access-key: ${APP_STORAGE_ACCESS_KEY:}
-    secret-key: ${APP_STORAGE_SECRET_KEY:}
-    bucket: ${APP_STORAGE_BUCKET:interview-guide}
-    region: ${APP_STORAGE_REGION:us-east-1}
+    endpoint: "http://192.168.31.177:9000"
+    access-key: "lntelligent_interview_platform"
+    secret-key: "uh3XTrJ9NoAsU3jfh95eT0FjYh8QlVgHDnC3KnJ0"
+    bucket: "interview-guide"
+    region: "us-east-1"
     api-call-timeout: ${APP_STORAGE_API_CALL_TIMEOUT:60s}
     api-call-attempt-timeout: ${APP_STORAGE_API_CALL_ATTEMPT_TIMEOUT:20s}
-    auto-create-bucket: ${APP_STORAGE_AUTO_CREATE_BUCKET:true}
+    auto-create-bucket: ${APP_STORAGE_AUTO_CREATE_BUCKET:false}
 
   document-parse:
     timeout: ${APP_DOCUMENT_PARSE_TIMEOUT:2m}
@@ -258,7 +258,7 @@ app:
 
   # CORS配置 - React前端
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174,http://localhost:80,http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:80}
+    allowed-origins: "http://localhost:5173,http://127.0.0.1:5173,http://192.168.31.177,http://192.168.31.177:5173"
 
   # Voice interview configuration
   voice-interview:
@@ -308,7 +308,7 @@ app:
       asr:
         url: wss://dashscope.aliyuncs.com/api-ws/v1/realtime
         model: qwen3-asr-flash-realtime
-        api-key: ${AI_BAILIAN_API_KEY}
+        api-key: "sk-ws-H.XIRHPHX.XTQL.MEUCIDAh76n84s9hamLRDI438U67j71LH5JGJU-KcntlazMXAiEA_eE-DygyEx-fS_1G4dU8GzozdnHfPifyTRO_0djjXnA"
         language: zh
         format: pcm
         sample-rate: 16000
@@ -322,7 +322,7 @@ app:
       # 音色列表文档：https://help.aliyun.com/zh/model-studio/qwen-tts-realtime
       tts:
         model: qwen3-tts-flash-realtime
-        api-key: ${AI_BAILIAN_API_KEY}
+        api-key: "sk-ws-H.XIRHPHX.XTQL.MEUCIDAh76n84s9hamLRDI438U67j71LH5JGJU-KcntlazMXAiEA_eE-DygyEx-fS_1G4dU8GzozdnHfPifyTRO_0djjXnA"
         voice: Cherry
         format: pcm
         sample-rate: 24000
