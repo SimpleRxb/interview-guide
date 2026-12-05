@@ -220,7 +220,7 @@ export default function AudioRecorder({
       }, 100);
 
       // Step 5: Load AudioWorklet processor
-      const workletPath = '/audio-worklet/pcm-processor.js';
+      const workletPath = `${import.meta.env.BASE_URL}audio-worklet/pcm-processor.js`;
       await audioContext.audioWorklet.addModule(workletPath);
 
       // Check if unmounted during async operation
