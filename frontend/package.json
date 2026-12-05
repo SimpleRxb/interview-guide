@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:test": "tsc && vite build --mode test",
     "preview": "vite preview",
     "test:e2e": "playwright test",
     "test:voice-url": "node --test src/utils/voiceWebSocketUrl.test.ts",

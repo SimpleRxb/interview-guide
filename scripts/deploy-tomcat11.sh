@@ -11,10 +11,12 @@ WEBAPPS_DIR="${CAT_BASE}/webapps"
 WORK_DIR="${CAT_BASE}/work/Catalina/localhost"
 LOG_FILE="${CAT_BASE}/logs/catalina.out"
 WAR_SRC="app/target/interview-guide.war"
-WAR_DEST_NAME="ROOT.war"                                    # 部署到 /，接口路径与 jar 启动一致
+# 上下文名即访问路径：前端 build:test 里的 VITE_API_BASE_URL 指向 :8081/interview-guide，改名两边要一起改
+WAR_DEST_NAME="interview-guide.war"
 ENV_DIR="/etc/interview-guide"                              # application.yml 导入 ${APP_CONFIG_DIR:/etc/interview-guide}/.env
-HEALTH_URL="http://127.0.0.1:${TOMCAT_PORT}/actuator/health"
-# =======================================================
+# ROOT.war 部署在 /，其余 war 名即上下文路径；set -e 下不能用 "[ ... ] &&" 兜底
+if [ "${WAR_DEST_NAME}" = "ROOT.war" ]; then CONTEXT_PATH=""; else CONTEXT_PATH="/${WAR_DEST_NAME%.war}"; fi
+HEALTH_URL="http://127.0.0.1:${TOMCAT_PORT}${CONTEXT_PATH}/actuator/health"# =======================================================
 
 # 双 Tomcat 共存兜底：只能碰 11 的实例目录，指错了宁可失败也不要动 8080 上的 tomcat10
 if [ ! -x "${CAT_HOME}/bin/version.sh" ]; then
@@ -65,6 +67,14 @@ echo "===== 3. 清理旧应用 ====="
 ${SUDO} rm -rf "${WEBAPPS_DIR}/${WAR_DEST_NAME}" "${WEBAPPS_DIR}/${WAR_DEST_NAME%.war}"
 ${SUDO} rm -rf "${WORK_DIR}/${WAR_DEST_NAME%.war}"
 
+# 早期版本部署在 ROOT，切换上下文后若不清掉，同一套代码会在 / 和 /interview-guide 各跑一份，
+# Redis Stream 消费、定时任务全部翻倍。只认我们的产物，别误删 Tomcat 自带的欢迎页。
+if [ -f "${WEBAPPS_DIR}/ROOT/WEB-INF/classes/interview/guide/App.class" ] \
+   || ( [ -f "${WEBAPPS_DIR}/ROOT.war" ] && cmp -s "${WAR_SRC}" "${WEBAPPS_DIR}/ROOT.war" ); then
+  echo "检测到历史 ROOT 部署，一并移除"
+  ${SUDO} rm -rf "${WEBAPPS_DIR}/ROOT.war" "${WEBAPPS_DIR}/ROOT" "${WORK_DIR}/ROOT"
+fi
+
 echo "===== 4. 拷贝新 war ====="
 ${SUDO} cp "${WAR_SRC}" "${WEBAPPS_DIR}/${WAR_DEST_NAME}"
 if [ -n "${SUDO}" ]; then
@@ -77,13 +87,13 @@ ${SUDO} ${CATALINA_CTL} start
 echo "===== 6. 等待健康检查 ====="
 for _ in $(seq 1 60); do
   if curl -fsS "${HEALTH_URL}" | grep -q '"status":"UP"'; then
-    echo "部署完成"
+    echo "部署完成，上下文 ${CONTEXT_PATH:-/}，健康检查 ${HEALTH_URL}"
     exit 0
   fi
   sleep 2
 done
 
 # tomcat11 的日志落文件，不走 journalctl
-echo "启动失败，最近日志："
+echo "启动失败，健康检查地址 ${HEALTH_URL} 未通过，最近日志："
 tail -n 150 "${LOG_FILE}" 2>/dev/null || ${SUDO} tail -n 150 "${LOG_FILE}" || true
 exit 1
