@@ -21,6 +21,7 @@
     <groupId>com.interview</groupId>
     <artifactId>interview-guide-app</artifactId>
     <version>0.0.1-SNAPSHOT</version>
+    <packaging>war</packaging>
     <name>interview-guide</name>
     <description>AI 面试平台后端</description>
 
@@ -110,6 +111,12 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <!-- WAR 部署：容器由外部 Tomcat 11 提供，打进 WEB-INF/lib 会与容器 Servlet 6.1 实现冲突 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-tomcat</artifactId>
+            <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -291,6 +298,8 @@
     </dependencies>
 
     <build>
+        <!-- 固定产物名，部署脚本不必跟随版本号变化 -->
+        <finalName>interview-guide</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -27,12 +27,14 @@ springdoc:
 
 spring:
   config:
-    # .env 供下面 ${VAR:default} 占位符取值；两条导入分别覆盖 mvn spring-boot:run（工作目录 app/）
-    # 与 IDE 直接运行（工作目录为仓库根）两种启动方式
+    # .env 供下面 ${VAR:default} 占位符取值；四条导入分别覆盖 classpath 资源、mvn spring-boot:run
+    # （工作目录 app/）、IDE 直接运行（工作目录为仓库根）、WAR 部署（外部 Tomcat 的 CWD 是
+    # $CATALINA_HOME/bin，相对路径全部失效）四种场景，越靠后优先级越高
     import:
       - optional:classpath:voice-interview-opening.yml
       - optional:file:../.env[extension=.properties][encoding=utf-8]
       - optional:file:.env[extension=.properties][encoding=utf-8]
+      - optional:file:${APP_CONFIG_DIR:/etc/interview-guide}/.env[extension=.properties][encoding=utf-8]
   application:
     name: ai-interview-platform
 
@@ -77,6 +79,8 @@ spring:
       config: |
         singleServerConfig:
           address: "redis://${REDIS_HOST:localhost}:${REDIS_PORT:6379}"
+          # 不加引号：REDIS_PASSWORD 未配置时解析为空，YAML 得到 null 即跳过 AUTH，兼容无密码的本地 Redis
+          password: ${REDIS_PASSWORD:}
           database: ${REDIS_DATABASE:0}
           connectionMinimumIdleSize: 10
           connectionPoolSize: 64
