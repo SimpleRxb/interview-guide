@@ -110,7 +110,7 @@ app:
     embedding-dimensions: ${APP_AI_EMBEDDING_DIMENSIONS:1024}
     use-properties-only: true
     security:
-      api-key-encryption-key: "ff394f4bfe3c3fa66afa4df6bd4244915369f554063d39e8e8ef845ace4ce704"
+      api-key-encryption-key: ${APP_AI_CONFIG_API_KEY_ENCRYPTION_KEY:ff394f4bfe3c3fa66afa4df6bd4244915369f554063d39e8e8ef845ace4ce704}
       require-encryption-key: ${APP_AI_CONFIG_REQUIRE_ENCRYPTION_KEY:true}
       allow-fallback-encryption-key: ${APP_AI_CONFIG_ALLOW_FALLBACK_ENCRYPTION_KEY:false}
     # 运行时可写的 Provider 配置落点（与 classpath 主 application.yml 隔离）。
@@ -223,7 +223,7 @@ app:
   # RustFS (S3兼容) 存储配置
   storage:
     endpoint: "http://192.168.31.177:9000"
-    access-key: "lntelligent_interview_platform"
+    access-key: "wjMLYFyVJLcVygrfSqiR"
     secret-key: "uh3XTrJ9NoAsU3jfh95eT0FjYh8QlVgHDnC3KnJ0"
     bucket: "interview-guide"
     region: "us-east-1"
