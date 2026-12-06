@@ -25,8 +25,8 @@ pipeline {
   }
 
   environment {
-    JAVA_HOME = '/usr/lib/jvm/jdk-21'
-    PATH = "/usr/lib/jvm/jdk-21/bin:/opt/maven/bin:${env.PATH}"
+    JAVA_HOME = '/usr/lib/jvm/java-21-openjdk'
+    PATH = "/usr/lib/jvm/java-21-openjdk/bin:/usr/share/java/maven/bin:${env.PATH}"
     CAT_HOME = '/opt/tomcat11'
     CAT_BASE = '/srv/tomcat11-instance'
     TOMCAT_PORT = '8081'

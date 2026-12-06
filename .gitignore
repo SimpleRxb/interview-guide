@@ -10,6 +10,9 @@ target/
 /.idea
 /app/bin
 # Environment variables
+.env
+.env.local
+!.env.example
 test-output.txt
 # IDEA code analysis
 qodana.yaml
