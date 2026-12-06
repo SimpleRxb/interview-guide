@@ -223,8 +223,8 @@ app:
   # RustFS (S3兼容) 存储配置
   storage:
     endpoint: "http://192.168.31.177:9000"
-    access-key: "wjMLYFyVJLcVygrfSqiR"
-    secret-key: "uh3XTrJ9NoAsU3jfh95eT0FjYh8QlVgHDnC3KnJ0"
+    access-key: CQG3ipzVLNz9NQXX3wCi
+    secret-key: IvBYPRFbAL03GTBv4Mi7wC62NQxqaYNnGxGUi2Y3
     bucket: "interview-guide"
     region: "us-east-1"
     api-call-timeout: ${APP_STORAGE_API_CALL_TIMEOUT:60s}
