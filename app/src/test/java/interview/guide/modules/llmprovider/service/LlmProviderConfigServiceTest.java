@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -29,6 +30,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -253,8 +257,10 @@ class LlmProviderConfigServiceTest {
     @Test
     @DisplayName("指针换到新行")
     void movesPointer() {
-      when(providerRepository.findById(9L))
-          .thenReturn(Optional.of(row(9L, ProviderKind.CHAT)));
+      LlmProviderEntity target = row(9L, ProviderKind.CHAT);
+      when(providerRepository.findById(9L)).thenReturn(Optional.of(target));
+      when(registry.resolveIfUsable(eq(ProviderKind.CHAT), any()))
+          .thenReturn(Optional.of(resolved(target)));
 
       service.activate(new ActivateRequest(ProviderKind.CHAT, 9L));
 
@@ -345,6 +351,115 @@ class LlmProviderConfigServiceTest {
   }
 
   @Nested
+  @DisplayName("启用前校验目标行可解析")
+  class ActivateUsability {
+
+    @Test
+    @DisplayName("目标行缺凭据不可解析时拒绝启用，不留下 active=true 而 status=false 的矛盾")
+    void rejectsUnresolvableTarget() {
+      LlmProviderEntity row = row(9L, ProviderKind.CHAT);
+      row.setApiKeyCiphertext(null);
+      row.setApiKeyNonce(null);
+      when(providerRepository.findById(9L)).thenReturn(Optional.of(row));
+      // registry mock 未打桩时 resolveIfUsable 返回 Optional.empty()，等价于该行解析不出配置
+
+      assertThatThrownBy(() -> service.activate(new ActivateRequest(ProviderKind.CHAT, 9L)))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("配置不完整");
+      verify(bindingRepository, never()).save(any());
+    }
+  }
+
+  @Nested
+  @DisplayName("事务提交后才刷新缓存")
+  class ReloadTiming {
+
+    @AfterEach
+    void clearSynchronization() {
+      if (TransactionSynchronizationManager.isSynchronizationActive()) {
+        TransactionSynchronizationManager.clearSynchronization();
+      }
+    }
+
+    @Test
+    @DisplayName("事务进行中保存配置只注册回调，不立刻 reload")
+    void registersSynchronizationInsteadOfReloading() {
+      stubSaveHappyPath();
+      TransactionSynchronizationManager.initSynchronization();
+
+      service.saveConfig(chatSaveRequest());
+
+      assertThat(TransactionSynchronizationManager.getSynchronizations()).hasSize(1);
+      verify(registry, never()).reload();
+    }
+
+    @Test
+    @DisplayName("提交回调触发一次 reload")
+    void reloadsOnceAfterCommit() {
+      stubSaveHappyPath();
+      TransactionSynchronizationManager.initSynchronization();
+
+      service.saveConfig(chatSaveRequest());
+      fireAfterCommit();
+
+      verify(registry, times(1)).reload();
+    }
+
+    @Test
+    @DisplayName("回滚时不 reload，未提交的配置不会刷新缓存")
+    void doesNotReloadOnRollback() {
+      stubSaveHappyPath();
+      TransactionSynchronizationManager.initSynchronization();
+
+      service.saveConfig(chatSaveRequest());
+      TransactionSynchronizationManager.getSynchronizations()
+          .forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+
+      verify(registry, never()).reload();
+    }
+
+    @Test
+    @DisplayName("四个写方法都在事务里注册回调，提交后各自 reload 一次")
+    void everyWritePathDefersUntilCommit() {
+      stubSaveHappyPath();
+      when(providerRepository.findById(9L)).thenReturn(Optional.of(row(9L, ProviderKind.CHAT)));
+      when(bindingRepository.clearByBindingId(eq(9L), any(LocalDateTime.class))).thenReturn(1);
+      TransactionSynchronizationManager.initSynchronization();
+
+      service.saveConfig(chatSaveRequest());
+      service.updateConfig(9L, new UpdateProviderConfigRequest("新名字", null, null, null));
+      service.activate(new ActivateRequest(ProviderKind.CHAT, null));
+      service.deleteConfig(9L);
+
+      assertThat(TransactionSynchronizationManager.getSynchronizations()).hasSize(4);
+      verify(registry, never()).reload();
+      fireAfterCommit();
+      verify(registry, times(4)).reload();
+    }
+
+    private void fireAfterCommit() {
+      TransactionSynchronizationManager.getSynchronizations()
+          .forEach(TransactionSynchronization::afterCommit);
+    }
+  }
+
+  @Nested
+  @DisplayName("连通性探测的鉴权头")
+  class ConnectivityHeader {
+
+    @Test
+    @DisplayName("免 key 厂商不会把字面量 null 当作 token 发出去")
+    void keylessProbeUsesPlaceholderInsteadOfNull() {
+      assertThat(LlmProviderConfigService.authorizationHeader(null))
+          .isEqualTo("Bearer not-required");
+      assertThat(LlmProviderConfigService.authorizationHeader("   "))
+          .isEqualTo("Bearer not-required");
+      assertThat(LlmProviderConfigService.authorizationHeader("sk-real"))
+          .isEqualTo("Bearer sk-real");
+    }
+  }
+
+  @Nested
   @DisplayName("厂商目录")
   class Catalog {
 
@@ -360,6 +475,21 @@ class LlmProviderConfigServiceTest {
       assertThat(dashscope.supportedKinds()).contains(ProviderKind.ASR, ProviderKind.TTS);
       assertThat(dashscope.defaultModels().get(ProviderKind.CHAT)).isEqualTo("qwen3.5-flash");
     }
+  }
+
+  private LlmProviderRegistry.ResolvedConfig resolved(LlmProviderEntity row) {
+    return new LlmProviderRegistry.ResolvedConfig(row.getId(), row.getProvider(), row.getName(),
+        row.getBaseUrl(), "sk-1", codec.parse(row.getKind(), row.getConfig()), row.getUpdatedAt());
+  }
+
+  private SaveProviderConfigRequest chatSaveRequest() {
+    return new SaveProviderConfigRequest(ProviderKind.CHAT, ProviderCode.DASHSCOPE, "百炼",
+        "https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-1", chatConfigJson());
+  }
+
+  private void stubSaveHappyPath() {
+    when(providerRepository.existsByKindAndName(any(), any())).thenReturn(false);
+    when(encryptionService.encrypt("sk-1")).thenReturn(encrypted());
   }
 
   private LlmActiveBindingEntity pointer(ProviderKind kind, Long bindingId) {

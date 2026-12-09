@@ -42,6 +42,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -53,10 +54,24 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 public class LlmProviderRegistry {
 
+    /**
+     * 本地推理厂商（Ollama / LM Studio）不需要 API Key，但 openai-java 的
+     * {@code BearerTokenCredential.create(token)} 与连通性探测头都拿的是非空参数，
+     * null 会直接 NPE。统一用占位符顶替：这类服务端忽略 Authorization 头。
+     */
+    public static final String KEYLESS_API_KEY = "not-required";
+
+    /** null 或空白明文 key 归一为占位符，避免 null 传进 SDK 凭证。 */
+    public static String normalizeApiKey(String apiKey) {
+        return (apiKey == null || apiKey.isBlank()) ? KEYLESS_API_KEY : apiKey;
+    }
+
     private final LlmProviderProperties properties;
     private final Map<String, ChatClient> clientCache = new ConcurrentHashMap<>();
     private final Map<String, OpenAiChatModel> chatModelCache = new ConcurrentHashMap<>();
     private final Map<String, EmbeddingModel> embeddingModelCache = new ConcurrentHashMap<>();
+    /** 按 kind 缓存已解析的生效配置，键取自激活指针，命中时不再读 provider 行、解密、解析 JSON。 */
+    private final Map<ProviderKind, ResolvedSnapshot> resolvedCache = new ConcurrentHashMap<>();
     private final LlmProviderRepository providerRepository;
     private final LlmActiveBindingRepository bindingRepository;
     private final ApiKeyEncryptionService encryptionService;
@@ -86,23 +101,17 @@ public class LlmProviderRegistry {
         this.interviewSkillsToolCallback = interviewSkillsToolCallback;
     }
 
-    /** 无持久层的轻量构造器，供连通性/路径类测试直接验证客户端构建。 */
-    public LlmProviderRegistry(KindConfigCodec configCodec,
-                               ToolCallingManager toolCallingManager,
-                               ObservationRegistry observationRegistry,
-                               ToolCallback interviewSkillsToolCallback) {
-        this(null, null, null, null, configCodec, toolCallingManager, observationRegistry,
-            interviewSkillsToolCallback);
-    }
-
     /**
      * 清空缓存，重新加载所有 provider。
+     * 写路径在事务提交后调用它，这也是"行被编辑但指针没动"时解析缓存唯一的失效时机。
      */
     public void reload() {
-        int size = clientCache.size() + chatModelCache.size() + embeddingModelCache.size();
+        int size = clientCache.size() + chatModelCache.size() + embeddingModelCache.size()
+            + resolvedCache.size();
         clientCache.clear();
         chatModelCache.clear();
         embeddingModelCache.clear();
+        resolvedCache.clear();
         log.info("[LlmProviderRegistry] Cache cleared ({} entries). Next access will re-create clients.", size);
     }
 
@@ -116,17 +125,34 @@ public class LlmProviderRegistry {
         if (providerRepository == null || bindingRepository == null || encryptionService == null) {
             return Optional.empty();
         }
-        Long bindingId = bindingRepository.findByKind(kind)
-            .map(LlmActiveBindingEntity::getBindingId)
-            .orElse(null);
+        LlmActiveBindingEntity pointer = bindingRepository.findByKind(kind).orElse(null);
+        Long bindingId = pointer == null ? null : pointer.getBindingId();
         if (bindingId == null) {
+            resolvedCache.remove(kind);
             return Optional.empty();
         }
-        return providerRepository.findById(bindingId)
-            .filter(row -> row.getKind() == kind)
-            .filter(row -> !isBlank(row.getBaseUrl()))
-            .filter(row -> hasUsableCredential(row))
-            .map(this::toResolved);
+        LocalDateTime pointerUpdatedAt = pointer.getUpdatedAt();
+        ResolvedSnapshot cached = resolvedCache.get(kind);
+        if (cached != null && cached.matches(bindingId, pointerUpdatedAt)) {
+            return Optional.of(cached.resolved());
+        }
+        Optional<ResolvedConfig> resolved = providerRepository.findById(bindingId)
+            .flatMap(row -> resolveIfUsable(kind, row));
+        resolved.ifPresent(config -> resolvedCache.put(kind,
+            new ResolvedSnapshot(bindingId, pointerUpdatedAt, config)));
+        return resolved;
+    }
+
+    /**
+     * 行级判据：kind 一致、baseUrl 非空、凭据可用。{@code findActive} 与 {@code activate}
+     * 启用前的自检共用，保证不会出现"设置页显示已启用、调用时抛 7006"。
+     */
+    public Optional<ResolvedConfig> resolveIfUsable(ProviderKind kind, LlmProviderEntity row) {
+        if (row == null || row.getKind() != kind || isBlank(row.getBaseUrl())
+            || !hasUsableCredential(row)) {
+            return Optional.empty();
+        }
+        return Optional.of(toResolved(row));
     }
 
     private boolean hasUsableCredential(LlmProviderEntity row) {
@@ -142,10 +168,20 @@ public class LlmProviderRegistry {
             row.getProvider(),
             row.getName(),
             row.getBaseUrl(),
-            encryptionService.decrypt(row.getApiKeyNonce(), row.getApiKeyCiphertext()),
+            normalizeApiKey(encryptionService.decrypt(row.getApiKeyNonce(), row.getApiKeyCiphertext())),
             configCodec.parse(row.getKind(), row.getConfig()),
             row.getUpdatedAt()
         );
+    }
+
+    /** 指针快照：binding_id 与指针行的 updated_at 都不变，才认为生效配置没变。 */
+    private record ResolvedSnapshot(Long bindingId, LocalDateTime bindingUpdatedAt,
+                                    ResolvedConfig resolved) {
+
+        private boolean matches(Long currentBindingId, LocalDateTime currentUpdatedAt) {
+            return Objects.equals(bindingId, currentBindingId)
+                && Objects.equals(bindingUpdatedAt, currentUpdatedAt);
+        }
     }
 
     public record ResolvedConfig(
@@ -157,6 +193,13 @@ public class LlmProviderRegistry {
         KindConfig config,
         LocalDateTime updatedAt
     ) {
+        /** 记录可能被写进日志，明文 key 一律不落 toString。 */
+        @Override
+        public String toString() {
+            return "ResolvedConfig{id=" + id + ", provider=" + provider + ", name=" + name
+                + ", baseUrl=" + baseUrl + ", apiKey=" + (apiKey == null ? null : "***")
+                + ", config=" + config + ", updatedAt=" + updatedAt + "}";
+        }
     }
 
     /** 生效对话配置的 ChatClient（带 SkillsTool 与默认 Advisor）。 */

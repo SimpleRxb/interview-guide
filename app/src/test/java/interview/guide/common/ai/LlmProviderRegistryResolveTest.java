@@ -27,6 +27,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -162,7 +164,92 @@ class LlmProviderRegistryResolveTest {
         .thenReturn(Optional.of(binding(ProviderKind.CHAT, 8L)));
     when(providerRepository.findById(8L)).thenReturn(Optional.of(row));
 
-    assertThat(registry.requireActive(ProviderKind.CHAT).apiKey()).isNull();
+    // 不是 null：null 会在 BearerTokenCredential.create 处 NPE，也不该是空串
+    assertThat(registry.requireActive(ProviderKind.CHAT).apiKey())
+        .isEqualTo(LlmProviderRegistry.KEYLESS_API_KEY);
+  }
+
+  @Nested
+  @DisplayName("行级可用性判据")
+  class UsablePredicate {
+
+    @Test
+    @DisplayName("必填 key 的厂商密文被清空后解析不出来，与 findActive 同口径")
+    void rejectsRowWithoutCredential() {
+      LlmProviderEntity row = row(7L, ProviderKind.CHAT, null);
+
+      assertThat(registry.resolveIfUsable(ProviderKind.CHAT, row)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("免 key 的本地厂商同一行仍解析得出来")
+    void acceptsKeylessLocalRow() {
+      LlmProviderEntity row = row(8L, ProviderKind.CHAT, null);
+      row.setProvider(ProviderCode.LMSTUDIO);
+
+      assertThat(registry.resolveIfUsable(ProviderKind.CHAT, row))
+          .get()
+          .extracting(LlmProviderRegistry.ResolvedConfig::apiKey)
+          .isEqualTo(LlmProviderRegistry.KEYLESS_API_KEY);
+    }
+
+    @Test
+    @DisplayName("kind 不一致或地址为空都不算可用")
+    void rejectsKindMismatchAndBlankUrl() {
+      assertThat(registry.resolveIfUsable(ProviderKind.TTS, row(7L, ProviderKind.CHAT, "cipher")))
+          .isEmpty();
+      LlmProviderEntity noUrl = row(7L, ProviderKind.CHAT, "cipher");
+      noUrl.setBaseUrl("  ");
+      assertThat(registry.resolveIfUsable(ProviderKind.CHAT, noUrl)).isEmpty();
+    }
+  }
+
+  @Nested
+  @DisplayName("免 key 的本地厂商")
+  class KeylessProvider {
+
+    private void stubKeylessLmStudio() {
+      LlmProviderEntity row = row(8L, ProviderKind.CHAT, null);
+      row.setProvider(ProviderCode.LMSTUDIO);
+      row.setBaseUrl("http://localhost:1234/v1");
+      when(bindingRepository.findByKind(ProviderKind.CHAT))
+          .thenReturn(Optional.of(binding(ProviderKind.CHAT, 8L)));
+      when(providerRepository.findById(8L)).thenReturn(Optional.of(row));
+    }
+
+    @Test
+    @DisplayName("解析出的 apiKey 非空，不会把 null 交给 SDK 凭证")
+    void resolvedApiKeyIsNeverNull() {
+      stubKeylessLmStudio();
+
+      LlmProviderRegistry.ResolvedConfig resolved = registry.requireActive(ProviderKind.CHAT);
+
+      assertThat(resolved.apiKey()).isNotBlank();
+      assertThat(resolved.apiKey()).doesNotContain("null");
+    }
+
+    @Test
+    @DisplayName("首次取 ChatClient 直接构建成功，而不是 NullPointerException")
+    void buildsClientForKeylessRow() {
+      stubKeylessLmStudio();
+
+      assertThat(registry.getPlainChatClient()).isNotNull();
+    }
+  }
+
+  @Test
+  @DisplayName("toString 不泄露明文密钥")
+  void toStringMasksApiKey() {
+    when(bindingRepository.findByKind(ProviderKind.CHAT))
+        .thenReturn(Optional.of(binding(ProviderKind.CHAT, 7L)));
+    when(providerRepository.findById(7L))
+        .thenReturn(Optional.of(row(7L, ProviderKind.CHAT, "cipher")));
+    when(encryptionService.decrypt("nonce", "cipher")).thenReturn("sk-super-secret");
+
+    String text = registry.requireActive(ProviderKind.CHAT).toString();
+
+    assertThat(text).doesNotContain("sk-super-secret");
+    assertThat(text).contains("7").contains("qwen4-max");
   }
 
   @Nested
@@ -176,6 +263,24 @@ class LlmProviderRegistryResolveTest {
       ChatClient first = registry.getPlainChatClient();
       ChatClient second = registry.getPlainChatClient();
       assertThat(first).isSameAs(second);
+      // 命中客户端缓存时不得再走数据库：一次指针读 + 一次行读，绝不应第二次 SELECT 行
+      verify(providerRepository, times(1)).findById(7L);
+    }
+
+    @Test
+    @DisplayName("指针更新时间变化后重新解析生效行")
+    void rereadsRowWhenPointerChanges() {
+      stubActiveChat();
+      registry.getPlainChatClient();
+      registry.getPlainChatClient();
+      verify(providerRepository, times(1)).findById(7L);
+
+      LlmActiveBindingEntity reactivated = binding(ProviderKind.CHAT, 7L);
+      reactivated.setUpdatedAt(LocalDateTime.of(2026, 12, 9, 12, 0));
+      when(bindingRepository.findByKind(ProviderKind.CHAT)).thenReturn(Optional.of(reactivated));
+
+      registry.getPlainChatClient();
+      verify(providerRepository, times(2)).findById(7L);
     }
 
     @Test
@@ -183,11 +288,15 @@ class LlmProviderRegistryResolveTest {
     void rebuildsAfterUpdate() {
       stubActiveChat();
       ChatClient before = registry.getPlainChatClient();
-      // 同一 id，updated_at 变新，模拟用户在设置页改了模型
+      // 同一 id，updated_at 变新，模拟用户在设置页改了模型。
+      // 行内编辑不动激活指针，所以解析缓存的失效时机是写操作提交后的 reload()。
       LlmProviderEntity refreshed = row(7L, ProviderKind.CHAT, "cipher");
       refreshed.setUpdatedAt(LocalDateTime.of(2026, 12, 9, 11, 0));
       when(providerRepository.findById(7L)).thenReturn(Optional.of(refreshed));
+      registry.reload();
+
       assertThat(registry.getPlainChatClient()).isNotSameAs(before);
+      verify(providerRepository, times(2)).findById(7L);
     }
 
     @Test
@@ -197,6 +306,8 @@ class LlmProviderRegistryResolveTest {
       ChatClient before = registry.getPlainChatClient();
       registry.reload();
       assertThat(registry.getPlainChatClient()).isNotSameAs(before);
+      // reload 同时作废解析缓存，否则改完配置仍会命中旧的 baseUrl/key
+      verify(providerRepository, times(2)).findById(7L);
     }
 
     private void stubActiveChat() {

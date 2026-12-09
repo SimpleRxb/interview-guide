@@ -258,6 +258,12 @@ public class LlmProviderConfigService {
             "接入点 " + request.id() + " 的类型是" + target.getKind().label()
                 + "，不能启用为" + request.kind().label());
       }
+      // 与运行期同一套判据：解析不出来的行不许被启用，否则 /configs 的 active 与 /status 会互相矛盾
+      if (registry.resolveIfUsable(request.kind(), target).isEmpty()) {
+        throw new BusinessException(ErrorCode.PROVIDER_CONFIG_INVALID,
+            "接入点 " + request.id() + "（" + target.getName() + "）配置不完整，缺少服务地址或 API Key，"
+                + "不能启用为" + request.kind().label() + "服务");
+      }
       pointer.setBindingId(request.id());
     }
     bindingRepository.save(pointer);
@@ -284,7 +290,8 @@ public class LlmProviderConfigService {
 
   /**
    * registry.reload() 必须在事务提交后执行，否则并发请求会在提交前读到旧快照并重建客户端。
-   * 无事务同步（轻量构造/单元调用）时立即刷新。
+   * 无事务同步（单元调用）时立即刷新。
+   * registry 的按 kind 解析缓存也靠这次 reload 失效：改接入点行不动指针，指针键自己看不见行内编辑。
    */
   private void reloadRegistryAfterCommit() {
     if (!TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -430,9 +437,14 @@ public class LlmProviderConfigService {
                 .or("198.18.0.0/15"));
 
     return RestClient.builder()
-        .defaultHeader("Authorization", "Bearer " + apiKey)
+        .defaultHeader("Authorization", authorizationHeader(apiKey))
         .requestFactory(ClientHttpRequestFactoryBuilder.jdk().build(settings))
         .build();
+  }
+
+  /** 连通性探测使用的 Authorization 头：免 key 厂商用占位符，不把字面量 null 发给上游。 */
+  static String authorizationHeader(String apiKey) {
+    return "Bearer " + LlmProviderRegistry.normalizeApiKey(apiKey);
   }
 
   /** 对话端点候选：base-url 已带版本段时不再补 /v1，否则两种拼法都试一次。 */
