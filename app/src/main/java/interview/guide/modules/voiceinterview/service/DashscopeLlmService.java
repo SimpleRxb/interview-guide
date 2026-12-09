@@ -35,10 +35,11 @@ public class DashscopeLlmService {
         try {
             PromptContext promptContext = buildPromptContext(userInput, session, conversationHistory);
 
+            // 仅用于日志：会话落库时已记录当时生效的厂商，选型由激活指针决定
             String provider = session.getLlmProvider();
             log.info("[VoiceInterview] Session {} using LLM provider: {}", session.getId(), provider);
 
-            ChatClient chatClient = llmProviderRegistry.getVoiceChatClient(provider);
+            ChatClient chatClient = llmProviderRegistry.getVoiceChatClient();
 
             ChatClient.CallResponseSpec response = chatClient.prompt()
                 .system(promptContext.systemPrompt())
@@ -75,10 +76,11 @@ public class DashscopeLlmService {
                                        List<String> conversationHistory) {
         try {
             PromptContext promptContext = buildPromptContext(userInput, session, conversationHistory);
+            // 仅用于日志：会话落库时已记录当时生效的厂商，选型由激活指针决定
             String provider = session.getLlmProvider();
             log.info("[VoiceInterview] Session {} using LLM provider (sentence stream): {}", session.getId(), provider);
 
-            ChatClient chatClient = llmProviderRegistry.getVoiceChatClient(provider);
+            ChatClient chatClient = llmProviderRegistry.getVoiceChatClient();
             StringBuilder raw = new StringBuilder();
             AtomicLong lastEmitNanos = new AtomicLong(System.nanoTime());
             AtomicInteger lastEmitLength = new AtomicInteger(0);

@@ -88,11 +88,11 @@ class VoiceHistoryLoaderTest {
     when(interviewService.loadSummaryRow("1")).thenReturn(Optional.of(summaryRow(-1, 9980)));
     when(messageRepository.findBySessionIdAndMessageTypeNotAndSequenceNumGreaterThanAndSequenceNumLessThanOrderBySequenceNumAsc(
         any(), anyString(), eq(9980), eq(9981), any(Pageable.class))).thenReturn(List.of());
-    when(compressor.compress(any(), anyString(), eq(0), isNull()))
+    when(compressor.compress(any(), anyString(), eq(0)))
         .thenReturn(new VoiceContextCompressor.CompressedHistory("已有摘要", List.of(), 0, false));
     when(compressor.formatRecent(any())).thenReturn(List.of("面试官：问题10000"));
 
-    List<String> history = loader.loadHistory("1", null);
+    List<String> history = loader.loadHistory("1");
 
     assertThat(history).isNotEmpty();
     // 从不调用全量读取
@@ -115,11 +115,11 @@ class VoiceHistoryLoaderTest {
         any(), anyString(), eq(20), eq(31), any(Pageable.class)))
         .thenReturn(java.util.stream.IntStream.rangeClosed(21, 30).mapToObj(this::msg).toList());
     // compressor 摘要了全部 10 条 pending → coveredTurns=10
-    when(compressor.compress(any(), anyString(), eq(0), isNull()))
+    when(compressor.compress(any(), anyString(), eq(0)))
         .thenReturn(new VoiceContextCompressor.CompressedHistory("新摘要", List.of(), 10, true));
     when(compressor.formatRecent(any())).thenReturn(List.of("面试官：问题50"));
 
-    loader.loadHistory("1", null);
+    loader.loadHistory("1");
 
     // 新边界 = turns.get(9).sequenceNum = 30（pending 最后一条）
     verify(interviewService).saveSummaryRow("1", "新摘要", 30);
@@ -135,11 +135,11 @@ class VoiceHistoryLoaderTest {
         any(), anyString(), any(Pageable.class))).thenReturn(List.of(msg(15)));
     when(messageRepository.findBySessionIdAndMessageTypeNotAndSequenceNumGreaterThanAndSequenceNumLessThanOrderBySequenceNumAsc(
         any(), anyString(), eq(15), eq(17), any(Pageable.class))).thenReturn(List.of());
-    when(compressor.compress(any(), anyString(), eq(0), isNull()))
+    when(compressor.compress(any(), anyString(), eq(0)))
         .thenReturn(new VoiceContextCompressor.CompressedHistory("已有摘要", List.of(), 0, false));
     when(compressor.formatRecent(any())).thenReturn(List.of("面试官：问题36"));
 
-    loader.loadHistory("1", null);
+    loader.loadHistory("1");
 
     // 迁移定位：OFFSET 14, LIMIT 1
     ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
@@ -160,7 +160,7 @@ class VoiceHistoryLoaderTest {
     stubWindow(81, 20);
     when(compressor.formatRecentWithinBudget(any())).thenReturn(List.of("面试官：问题100"));
 
-    List<String> history = loader.loadHistory("1", null);
+    List<String> history = loader.loadHistory("1");
 
     assertThat(history).containsExactly("面试官：问题100");
     verify(messageRepository, never())
@@ -178,7 +178,7 @@ class VoiceHistoryLoaderTest {
     when(interviewService.getConversationHistory("1")).thenReturn(List.of(msg(1)));
     when(compressor.formatRecent(any())).thenReturn(List.of("面试官：问题1"));
 
-    List<String> history = loader.loadHistory("1", null);
+    List<String> history = loader.loadHistory("1");
 
     assertThat(history).containsExactly("面试官：问题1");
     verify(interviewService).getConversationHistory("1");
@@ -195,11 +195,11 @@ class VoiceHistoryLoaderTest {
     void newSessionWindowOnly() {
       stubWindow(1, 5);
       when(interviewService.loadSummaryRow("1")).thenReturn(Optional.empty());
-      when(compressor.compress(any(), isNull(), eq(0), isNull()))
+      when(compressor.compress(any(), isNull(), eq(0)))
           .thenReturn(new VoiceContextCompressor.CompressedHistory(null, List.of(), 0, false));
       when(compressor.formatRecent(any())).thenReturn(List.of("面试官：问题5"));
 
-      List<String> history = loader.loadHistory("1", null);
+      List<String> history = loader.loadHistory("1");
 
       assertThat(history).containsExactly("面试官：问题5");
       verify(messageRepository, never())
@@ -216,11 +216,11 @@ class VoiceHistoryLoaderTest {
       when(messageRepository.findBySessionIdAndMessageTypeNotAndSequenceNumGreaterThanAndSequenceNumLessThanOrderBySequenceNumAsc(
           any(), anyString(), eq(0), eq(31), any(Pageable.class)))
           .thenReturn(java.util.stream.IntStream.rangeClosed(1, 10).mapToObj(i -> msg(i * 3)).toList());
-      when(compressor.compress(any(), isNull(), eq(0), isNull()))
+      when(compressor.compress(any(), isNull(), eq(0)))
           .thenReturn(new VoiceContextCompressor.CompressedHistory("首批摘要", List.of(), 10, true));
       when(compressor.formatRecent(any())).thenReturn(List.of("面试官：问题50"));
 
-      loader.loadHistory("1", null);
+      loader.loadHistory("1");
 
       // 首批摘要边界 = pending 最后一条的 sequenceNum = 30
       verify(interviewService).saveSummaryRow(eq("1"), eq("首批摘要"), eq(30));

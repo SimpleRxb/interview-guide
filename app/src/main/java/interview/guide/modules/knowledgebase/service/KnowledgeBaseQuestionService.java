@@ -166,8 +166,7 @@ public class KnowledgeBaseQuestionService {
         difficulty,
         Math.max(1, request.questionCount()),
         followUpCount,
-        categoryLimit,
-        trimToNull(request.llmProvider())
+        categoryLimit
     );
     QuestionGenStatusResponse response =
         questionGenerationStateService.createTask(knowledgeBaseId, config);

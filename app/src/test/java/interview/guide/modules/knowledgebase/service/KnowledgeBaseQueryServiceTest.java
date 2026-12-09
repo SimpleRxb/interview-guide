@@ -107,7 +107,7 @@ class KnowledgeBaseQueryServiceTest {
 
       assertThat(answer).startsWith("同步回答").contains("参考片段", "[S1]");
       verify(llmProviderRegistry, atLeastOnce()).getPlainChatClient();
-      verify(llmProviderRegistry, never()).getDefaultChatClient();
+      verify(llmProviderRegistry, never()).getChatClient();
     }
 
     @Test
@@ -124,7 +124,7 @@ class KnowledgeBaseQueryServiceTest {
 
       assertThat(String.join("", chunks)).startsWith("流式回答").contains("参考片段", "[S1]");
       verify(llmProviderRegistry, atLeastOnce()).getPlainChatClient();
-      verify(llmProviderRegistry, never()).getDefaultChatClient();
+      verify(llmProviderRegistry, never()).getChatClient();
     }
   }
 
@@ -711,7 +711,7 @@ class KnowledgeBaseQueryServiceTest {
 
       assertThat(answer).startsWith("同步回答").contains("参考片段");
       verify(llmProviderRegistry, atLeastOnce()).getPlainChatClient();
-      verify(llmProviderRegistry, never()).getDefaultChatClient();
+      verify(llmProviderRegistry, never()).getChatClient();
     }
 
     @Test
@@ -727,7 +727,7 @@ class KnowledgeBaseQueryServiceTest {
 
       assertThat(answer).startsWith("同步回答").contains("参考片段");
       verify(plainChatClient.prompt().user(anyString()), never()).call();
-      verify(llmProviderRegistry, never()).getDefaultChatClient();
+      verify(llmProviderRegistry, never()).getChatClient();
     }
 
     @Test
@@ -744,7 +744,7 @@ class KnowledgeBaseQueryServiceTest {
       String answer = service.answerQuestion(List.of(1L), "什么是 Java 内存模型");
 
       assertThat(answer).startsWith("同步回答").contains("参考片段");
-      verify(llmProviderRegistry, never()).getDefaultChatClient();
+      verify(llmProviderRegistry, never()).getChatClient();
     }
   }
 }

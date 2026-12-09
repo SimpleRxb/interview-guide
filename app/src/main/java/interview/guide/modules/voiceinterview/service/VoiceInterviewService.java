@@ -5,6 +5,7 @@ import interview.guide.common.constant.CommonConstants.InterviewDefaults;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import interview.guide.modules.voiceinterview.config.VoiceInterviewProperties;
 import interview.guide.modules.voiceinterview.dto.CreateSessionRequest;
 import interview.guide.modules.voiceinterview.dto.VoiceInterviewMessageDTO;
@@ -72,9 +73,8 @@ public class VoiceInterviewService {
     @Transactional
     public SessionResponseDTO createSession(CreateSessionRequest request) {
         String effectiveSkillId = request.getSkillId() != null ? request.getSkillId() : InterviewDefaults.SKILL_ID;
-        String effectiveLlmProvider = (request.getLlmProvider() != null && !request.getLlmProvider().isBlank())
-            ? request.getLlmProvider()
-            : null;
+        // llm_provider 记录创建会话时实际生效的接入点厂商，不再由请求选择（激活指针说了算）
+        String activeChatProvider = llmProviderRegistry.requireActive(ProviderKind.CHAT).provider().name();
 
         VoiceInterviewSessionEntity session = VoiceInterviewSessionEntity.builder()
                 .userId(DEFAULT_USER_ID)
@@ -87,7 +87,7 @@ public class VoiceInterviewService {
                 .techEnabled(request.getTechEnabled())
                 .projectEnabled(request.getProjectEnabled())
                 .hrEnabled(request.getHrEnabled())
-                .llmProvider(effectiveLlmProvider)
+                .llmProvider(activeChatProvider)
                 .plannedDuration(request.getPlannedDuration())
                 .currentPhase(determineFirstPhase(request))
                 .build();

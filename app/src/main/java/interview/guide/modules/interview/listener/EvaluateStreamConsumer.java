@@ -131,9 +131,8 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
             }
         }
 
-        // 获取 LLM 客户端
-        String provider = session.getLlmProvider();
-        ChatClient chatClient = llmProviderRegistry.getChatClientOrDefault(provider);
+        // 获取 LLM 客户端：激活指针决定用哪个接入点，会话记录不再参与选型
+        ChatClient chatClient = llmProviderRegistry.getChatClient();
 
         String resumeText = session.getResume() != null ? session.getResume().getResumeText() : "";
         InterviewReportDTO report = evaluationService.evaluateInterview(chatClient, sessionId, resumeText, questions);

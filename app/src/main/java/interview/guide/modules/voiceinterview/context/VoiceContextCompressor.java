@@ -5,6 +5,7 @@ import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.voiceinterview.config.VoiceInterviewProperties;
 import interview.guide.modules.voiceinterview.model.VoiceInterviewMessageEntity;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Component;
@@ -55,15 +56,6 @@ public class VoiceContextCompressor {
      */
     public CompressedHistory compress(List<VoiceInterviewMessageEntity> turns,
                                        String cachedSummary, int coveredTurns) {
-        return compress(turns, cachedSummary, coveredTurns, null);
-    }
-
-    /**
-     * 使用会话指定的 LLM 提供商压缩对话历史。
-     */
-    public CompressedHistory compress(List<VoiceInterviewMessageEntity> turns,
-                                       String cachedSummary, int coveredTurns,
-                                       String llmProvider) {
         var cfg = properties.getContextCompression();
         // enabled=false 是唯一关闭方式：不压缩、不做字符硬预算，返回全量（仅用于本地排查）
         if (!cfg.isEnabled()) {
@@ -103,7 +95,7 @@ public class VoiceContextCompressor {
             // 仅对「尚未覆盖的早期轮次」做增量摘要合并，避免每轮都调用 LLM
             // earlyCount > coveredTurns 防御上游脏数据（如被损坏的 SUMMARY 行），避免 subList(from > to) 抛异常
             List<String> earlyTurns = formatRecent(turns.subList(effectiveCoveredTurns, earlyCount));
-            String newSummary = summarize(cachedSummary, earlyTurns, llmProvider);
+            String newSummary = summarize(cachedSummary, earlyTurns);
             if (newSummary == null) {
                 // 摘要生成失败：有旧摘要保留旧摘要，无旧摘要降级 WINDOW；不允许恢复为全量历史
                 summaryFailed = true;
@@ -276,7 +268,7 @@ public class VoiceContextCompressor {
     /**
      * 将早期轮次增量合并进已有摘要。生成失败返回 null，由调用方降级为最近窗口，不阻塞主链路。
      */
-    private String summarize(String prevSummary, List<String> earlyTurns, String llmProvider) {
+    private String summarize(String prevSummary, List<String> earlyTurns) {
         if (earlyTurns == null || earlyTurns.isEmpty()) {
             return prevSummary;
         }
@@ -287,10 +279,8 @@ public class VoiceContextCompressor {
             ));
             // 使用不带 SkillsTool / MemoryAdvisor 的 plain client：摘要是纯文本压缩，
             // 不应混入面试素材工具，也不应让 MemoryAdvisor 重新注入完整历史（否则抵消压缩收益）
-            String result = (llmProvider == null
-                    ? llmProviderRegistry.getPlainChatClient()
-                    : llmProviderRegistry.getPlainChatClient(llmProvider))
-                    .prompt().user(prompt).call().content();
+            ChatClient chatClient = llmProviderRegistry.getPlainChatClient();
+            String result = chatClient.prompt().user(prompt).call().content();
             return (result == null || result.isBlank()) ? null : result.trim();
         } catch (Exception e) {
             log.warn("上下文摘要生成失败: error={}", ErrorLogSanitizer.summarize(e),

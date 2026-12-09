@@ -59,7 +59,7 @@ class VoiceContextSummaryProgressTest {
   void caughtUpSummaryRemainsInPrompt() {
     stubHistory(List.of());
 
-    List<String> history = loader.loadHistory("1", null);
+    List<String> history = loader.loadHistory("1");
 
     assertThat(history.getFirst()).isEqualTo("【对话摘要】已有摘要");
     assertThat(String.join("\n", history)).contains("问题31", "问题50");
@@ -75,7 +75,7 @@ class VoiceContextSummaryProgressTest {
     when(registry.getPlainChatClient()).thenReturn(client);
     when(client.prompt().user(anyString()).call().content()).thenReturn("已有摘要");
 
-    List<String> history = loader.loadHistory("1", null);
+    List<String> history = loader.loadHistory("1");
 
     verify(service).saveSummaryRow("1", "已有摘要", 30);
     assertThat(history.getFirst()).isEqualTo("【对话摘要】已有摘要");

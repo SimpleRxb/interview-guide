@@ -119,7 +119,6 @@ public class InterviewQuestionService {
     }
 
     public List<InterviewQuestionDTO> generateQuestionsBySkill(
-            String llmProvider,
             String skillId,
             String difficulty,
             String resumeText,
@@ -130,8 +129,7 @@ public class InterviewQuestionService {
 
         SkillDTO skill = resolveSkill(skillId, customCategories, jdText);
         String difficultyDesc = resolveDifficulty(difficulty);
-        ChatClient questionChatClient =
-            llmProviderRegistry.getPlainChatClient(llmProvider);
+        ChatClient questionChatClient = llmProviderRegistry.getPlainChatClient();
 
         boolean hasResume = resumeText != null && !resumeText.isBlank();
         String historicalSection = buildHistoricalSection(historicalQuestions);

@@ -102,9 +102,9 @@ public class InterviewSessionEntity {
     @Column(length = 500)
     private String evaluateError;
 
-    // LLM提供商
+    // 创建会话时实际生效的 Chat 厂商名（ProviderCode.name()），未落库前为空
     @Column(length = 50)
-    private String llmProvider = "dashscope";
+    private String llmProvider;
 
     // 会话来源：NORMAL / KNOWLEDGE_BASE
     @Column(length = 32)

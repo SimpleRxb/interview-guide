@@ -54,7 +54,7 @@ class QuestionGenerationStateServiceTest {
     when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(kb));
     when(knowledgeBaseRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-    QuestionGenerationConfig config = new QuestionGenerationConfig("mid", 5, 2, 3, "default");
+    QuestionGenerationConfig config = new QuestionGenerationConfig("mid", 5, 2, 3);
     var response = service.createTask(1L, config);
 
     assertThat(response.questionGenStatus()).isEqualTo(QuestionGenStatus.QUEUED);
@@ -71,7 +71,7 @@ class QuestionGenerationStateServiceTest {
     when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(kb));
 
     assertThatThrownBy(() -> service.createTask(
-        1L, new QuestionGenerationConfig("mid", 5, 2, 3, null)))
+        1L, new QuestionGenerationConfig("mid", 5, 2, 3)))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("正在生成中");
 
@@ -122,6 +122,19 @@ class QuestionGenerationStateServiceTest {
     assertThat(kb.getQuestionGenSkippedCount()).isEqualTo(2);
     verify(questionRepository).deleteByKnowledgeBaseId(1L);
     verify(questionRepository).saveAll(List.of(question));
+  }
+
+  @Test
+  @DisplayName("历史配置 JSON 中残留的 llmProvider 字段被忽略，读取不再失败")
+  void shouldIgnoreRetiredLlmProviderFieldInStoredConfig() {
+    KnowledgeBaseEntity kb = buildKb(QuestionGenStatus.PROCESSING, "task-1");
+    kb.setQuestionGenConfig("{\"difficulty\":\"mid\",\"questionCount\":5,\"followUpCount\":2,"
+        + "\"categoryLimit\":3,\"llmProvider\":\"glm\"}");
+    when(knowledgeBaseRepository.findById(1L)).thenReturn(Optional.of(kb));
+
+    QuestionGenerationConfig config = service.getConfig(1L, "task-1");
+
+    assertThat(config).isEqualTo(new QuestionGenerationConfig("mid", 5, 2, 3));
   }
 
   private KnowledgeBaseEntity buildKb(QuestionGenStatus status, String taskId) {

@@ -89,7 +89,6 @@ public class KnowledgeBaseInterviewService {
     // skillId 已不再有业务含义，统一用默认值回填到面试会话表
     return interviewSessionService.createSessionFromQuestions(
         questions,
-        request.llmProvider(),
         KnowledgeBaseQuestionEntity.DEFAULT_SKILL_ID,
         difficulty,
         request.knowledgeBaseId(),

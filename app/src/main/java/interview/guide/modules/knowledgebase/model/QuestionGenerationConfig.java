@@ -7,7 +7,6 @@ public record QuestionGenerationConfig(
     String difficulty,
     int questionCount,
     int followUpCount,
-    int categoryLimit,
-    String llmProvider
+    int categoryLimit
 ) {
 }

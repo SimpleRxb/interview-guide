@@ -26,6 +26,4 @@ public class CreateSessionRequest {
     private Boolean hrEnabled = true;
     @Builder.Default
     private Integer plannedDuration = 30;
-
-    private String llmProvider;
 }

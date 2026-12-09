@@ -103,7 +103,7 @@ public class ResumeGradingService {
             // 调用AI
             ResumeAnalysisResponseDTO dto;
             try {
-                ChatClient chatClient = llmProviderRegistry.getDefaultChatClient();
+                ChatClient chatClient = llmProviderRegistry.getChatClient();
                 dto = structuredOutputInvoker.invoke(
                     chatClient,
                     systemPromptWithFormat,

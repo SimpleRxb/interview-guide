@@ -46,7 +46,7 @@ public class VoiceHistoryLoader {
   /**
    * 加载并压缩会话历史，返回格式化后的文本行（含可选的摘要行）。
    */
-  public List<String> loadHistory(String sessionId, String llmProvider) {
+  public List<String> loadHistory(String sessionId) {
     var cfg = properties.getContextCompression();
     if (!cfg.isEnabled()) {
       // 唯一的全量分支：enabled=false 仅用于本地排查，生产默认不得走进
@@ -54,7 +54,7 @@ public class VoiceHistoryLoader {
       return loadUncompressed(sessionId);
     }
     try {
-      return loadBounded(sessionId, llmProvider, cfg);
+      return loadBounded(sessionId, cfg);
     } catch (Exception e) {
       log.warn("语音历史有界加载失败，降级为最近窗口: sessionId={}, error={}",
           sessionId, e.getClass().getSimpleName(), e);
@@ -62,7 +62,7 @@ public class VoiceHistoryLoader {
     }
   }
 
-  private List<String> loadBounded(String sessionId, String llmProvider,
+  private List<String> loadBounded(String sessionId,
                                    VoiceInterviewProperties.ContextCompressionConfig cfg) {
     Long sessionIdLong = Long.parseLong(sessionId);
     int windowSize = cfg.getWindowSize();
@@ -105,7 +105,7 @@ public class VoiceHistoryLoader {
     // 5. 压缩：turns = pending + 窗口，coveredTurns 恒为 0（换算在 Loader 完成）
     List<VoiceInterviewMessageEntity> turns = new ArrayList<>(pending);
     turns.addAll(recent);
-    var compressed = compressor.compress(turns, cachedSummary, 0, llmProvider);
+    var compressed = compressor.compress(turns, cachedSummary, 0);
 
     // 6. 持久化推进后的边界（LLM 已在 compress 内完成，事务在 saveSummaryRow 内）
     if (compressed.changed() && compressed.summary() != null && !compressed.summary().isBlank()

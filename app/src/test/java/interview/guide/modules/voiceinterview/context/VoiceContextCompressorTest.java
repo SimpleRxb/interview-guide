@@ -131,21 +131,20 @@ class VoiceContextCompressorTest {
         }
 
         @Test
-        @DisplayName("SUMMARY 模式使用会话选择的 LLM 提供商")
-        void summaryUsesSessionProvider() {
+        @DisplayName("SUMMARY 模式取当前生效的 Chat 接入点，不再按会话参数选择厂商")
+        void summaryUsesActiveChatProvider() {
             properties.getContextCompression().setEnabled(true);
             properties.getContextCompression().setMode(VoiceInterviewProperties.Mode.SUMMARY);
             properties.getContextCompression().setWindowSize(20);
             properties.getContextCompression().setSummaryBatchSize(10);
             List<VoiceInterviewMessageEntity> all = turns(35);
-            ChatClient chatClient = mockChatClient("glm", "合并后的摘要");
+            mockChatClient("合并后的摘要");
 
             VoiceContextCompressor.CompressedHistory result =
-                compressor.compress(all, null, 0, "glm");
+                compressor.compress(all, null, 0);
 
             assertEquals("合并后的摘要", result.summary());
-            verify(llmProviderRegistry).getPlainChatClient("glm");
-            verify(llmProviderRegistry, never()).getPlainChatClient();
+            verify(llmProviderRegistry, times(1)).getPlainChatClient();
         }
     }
 
@@ -515,18 +514,6 @@ class VoiceContextCompressorTest {
         when(spec.call()).thenReturn(callSpec);
         when(callSpec.content()).thenReturn(content);
         when(llmProviderRegistry.getPlainChatClient()).thenReturn(chatClient);
-        return chatClient;
-    }
-
-    private ChatClient mockChatClient(String provider, String content) {
-        ChatClient chatClient = mock(ChatClient.class);
-        ChatClient.ChatClientRequestSpec spec = mock(ChatClient.ChatClientRequestSpec.class);
-        ChatClient.CallResponseSpec callSpec = mock(ChatClient.CallResponseSpec.class);
-        when(chatClient.prompt()).thenReturn(spec);
-        when(spec.user(anyString())).thenReturn(spec);
-        when(spec.call()).thenReturn(callSpec);
-        when(callSpec.content()).thenReturn(content);
-        when(llmProviderRegistry.getPlainChatClient(provider)).thenReturn(chatClient);
         return chatClient;
     }
 }

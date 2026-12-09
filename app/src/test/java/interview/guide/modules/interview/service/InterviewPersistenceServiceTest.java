@@ -40,7 +40,7 @@ class InterviewPersistenceServiceTest {
     when(sessionRepository.save(any(InterviewSessionEntity.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
 
-    service.saveSession("sid1", null, 1, List.of(), "dashscope",
+    service.saveSession("sid1", null, 1, List.of(), "DASHSCOPE",
         "knowledge-base", "mid", "KNOWLEDGE_BASE", 9L, "MySQL");
 
     ArgumentCaptor<InterviewSessionEntity> captor = ArgumentCaptor.forClass(InterviewSessionEntity.class);
@@ -49,6 +49,8 @@ class InterviewPersistenceServiceTest {
     assertThat(saved.getInterviewCategory()).isEqualTo("MySQL");
     assertThat(saved.getKnowledgeBaseId()).isEqualTo(9L);
     assertThat(saved.getSourceType()).isEqualTo("KNOWLEDGE_BASE");
+    // llm_provider 只记录调用方传入的生效厂商，不再回退成 "default"
+    assertThat(saved.getLlmProvider()).isEqualTo("DASHSCOPE");
   }
 
   @Test
@@ -58,7 +60,7 @@ class InterviewPersistenceServiceTest {
     when(sessionRepository.save(any(InterviewSessionEntity.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
 
-    service.saveSession("sid2", null, 1, List.of(), "dashscope", "java-backend", "mid");
+    service.saveSession("sid2", null, 1, List.of(), "DASHSCOPE", "java-backend", "mid");
 
     ArgumentCaptor<InterviewSessionEntity> captor = ArgumentCaptor.forClass(InterviewSessionEntity.class);
     verify(sessionRepository).save(captor.capture());
@@ -66,6 +68,21 @@ class InterviewPersistenceServiceTest {
     assertThat(saved.getInterviewCategory()).isNull();
     assertThat(saved.getSourceType()).isEqualTo("NORMAL");
     assertThat(saved.getKnowledgeBaseId()).isNull();
+    assertThat(saved.getLlmProvider()).isEqualTo("DASHSCOPE");
+  }
+
+  @Test
+  @DisplayName("未解析出生效厂商时 llm_provider 保持 null，不再写死默认值")
+  void shouldKeepLlmProviderNullWhenUnresolved() {
+    InterviewPersistenceService service = newService();
+    when(sessionRepository.save(any(InterviewSessionEntity.class)))
+        .thenAnswer(invocation -> invocation.getArgument(0));
+
+    service.saveSession("sid3", null, 1, List.of(), null, "java-backend", "mid");
+
+    ArgumentCaptor<InterviewSessionEntity> captor = ArgumentCaptor.forClass(InterviewSessionEntity.class);
+    verify(sessionRepository).save(captor.capture());
+    assertThat(captor.getValue().getLlmProvider()).isNull();
   }
 
   private InterviewPersistenceService newService() {

@@ -178,9 +178,4 @@ public final class AsyncTaskStreamConstants {
      * 方向数量字段
      */
     public static final String FIELD_CATEGORY_LIMIT = "categoryLimit";
-
-    /**
-     * LLM Provider字段
-     */
-    public static final String FIELD_LLM_PROVIDER = "llmProvider";
 }

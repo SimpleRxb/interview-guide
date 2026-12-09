@@ -21,8 +21,6 @@ public record CreateInterviewRequest(
 
     Boolean forceCreate,    // 是否强制创建新会话（忽略未完成的会话），默认为 false
 
-    String llmProvider,     // LLM提供商
-
     @NotBlank(message = "面试主题不能为空")
     String skillId,         // 面试主题 ID（如 java-backend, frontend, custom 等）
 

@@ -58,9 +58,9 @@ public class VoiceInterviewSessionEntity {
     @Builder.Default
     private Boolean hrEnabled = true;
 
+    // 创建会话时实际生效的 Chat 厂商名（ProviderCode.name()），未落库前为空
     @Column(name = "llm_provider", length = 50)
-    @Builder.Default
-    private String llmProvider = "dashscope";
+    private String llmProvider;
 
     @Column(name = "current_phase")
     @Enumerated(EnumType.STRING)

@@ -228,7 +228,7 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
                     return;
                 }
 
-                List<String> history = getHistory(sessionId, sessionEntity.getLlmProvider());
+                List<String> history = getHistory(sessionId);
                 if (history != null && !history.isEmpty()) {
                     // 已有历史对话（如重连/恢复），不重复开场
                     return;
@@ -646,7 +646,7 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
                 return;
             }
 
-            List<String> conversationHistory = getHistory(sessionId, sessionEntity.getLlmProvider());
+            List<String> conversationHistory = getHistory(sessionId);
 
             long llmStartNanos = System.nanoTime();
             AtomicLong firstTokenAtNanos = new AtomicLong(0);
@@ -1230,9 +1230,9 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
      * 加载对话历史并进行上下文压缩（滑动窗口 + 可选增量摘要），再格式化为文本行。
      * 当 contextCompression.enabled=false 时行为与改前完全一致（返回全量格式化轮次）。
      */
-    private List<String> getHistory(String sessionId, String llmProvider) {
+    private List<String> getHistory(String sessionId) {
         try {
-            List<String> history = voiceHistoryLoader.loadHistory(sessionId, llmProvider);
+            List<String> history = voiceHistoryLoader.loadHistory(sessionId);
             log.debug("Loaded {} compressed history entries for session {}", history.size(), sessionId);
             return history;
         } catch (Exception e) {

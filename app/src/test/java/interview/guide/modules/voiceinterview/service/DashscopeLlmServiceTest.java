@@ -92,7 +92,7 @@ class DashscopeLlmServiceTest {
     Generation generation = mock(Generation.class);
     when(promptService.generateSystemPromptWithContext(anyString(), isNull()))
         .thenReturn("系统提示");
-    when(llmProviderRegistry.getVoiceChatClient("dashscope")).thenReturn(chatClient);
+    when(llmProviderRegistry.getVoiceChatClient()).thenReturn(chatClient);
     when(chatClient.prompt()).thenReturn(requestSpec);
     when(requestSpec.system(anyString())).thenReturn(requestSpec);
     when(requestSpec.user(anyString())).thenReturn(requestSpec);

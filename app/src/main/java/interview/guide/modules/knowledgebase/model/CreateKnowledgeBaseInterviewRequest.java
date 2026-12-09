@@ -15,7 +15,6 @@ public record CreateKnowledgeBaseInterviewRequest(
     int mainQuestionCount,
     @Min(value = 0, message = "追问数量不能小于0")
     @Max(value = 5, message = "每题追问最多5个")
-    int followUpCount,
-    String llmProvider
+    int followUpCount
 ) {
 }

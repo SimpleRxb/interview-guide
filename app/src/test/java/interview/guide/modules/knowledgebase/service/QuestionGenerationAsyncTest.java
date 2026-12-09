@@ -49,7 +49,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -124,7 +123,7 @@ class QuestionGenerationAsyncTest {
     when(promptSanitizer.wrapWithDelimiters(anyString(), anyString())).thenReturn("wrapped");
     when(vectorService.similaritySearch(anyString(), anyList(), anyInt(), anyDouble()))
         .thenReturn(List.of(new Document("知识库片段内容")));
-    lenient().when(llmProviderRegistry.getPlainChatClient(nullable(String.class))).thenReturn(chatClient);
+    lenient().when(llmProviderRegistry.getPlainChatClient()).thenReturn(chatClient);
 
   }
 
@@ -158,7 +157,7 @@ class QuestionGenerationAsyncTest {
       when(questionGenStreamProducer.sendGenerateTask(eq(1L), anyString())).thenReturn(true);
 
       QuestionGenStatusResponse response = questionService.submitGenerationTask(
-          1L, new GenerateKnowledgeBaseQuestionsRequest("mid", 5, 2, 3, null));
+          1L, new GenerateKnowledgeBaseQuestionsRequest("mid", 5, 2, 3));
 
       assertThat(response.questionGenStatus()).isEqualTo(QuestionGenStatus.QUEUED);
       assertThat(response.questionGenTaskId()).isNotNull();
@@ -174,7 +173,7 @@ class QuestionGenerationAsyncTest {
       when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(kb));
 
       assertThatThrownBy(() -> questionService.submitGenerationTask(
-          1L, new GenerateKnowledgeBaseQuestionsRequest("mid", 5, 2, 3, null)))
+          1L, new GenerateKnowledgeBaseQuestionsRequest("mid", 5, 2, 3)))
           .isInstanceOf(BusinessException.class)
           .hasMessageContaining("正在生成中");
 
@@ -188,7 +187,7 @@ class QuestionGenerationAsyncTest {
       when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(kb));
 
       assertThatThrownBy(() -> questionService.submitGenerationTask(
-          1L, new GenerateKnowledgeBaseQuestionsRequest("mid", 5, 2, 3, null)))
+          1L, new GenerateKnowledgeBaseQuestionsRequest("mid", 5, 2, 3)))
           .isInstanceOf(BusinessException.class)
           .hasMessageContaining("正在生成中");
 
@@ -205,7 +204,7 @@ class QuestionGenerationAsyncTest {
       when(questionGenStreamProducer.sendGenerateTask(eq(1L), anyString())).thenReturn(true);
 
       QuestionGenStatusResponse response = questionService.submitGenerationTask(
-          1L, new GenerateKnowledgeBaseQuestionsRequest("mid", 5, 2, 3, null));
+          1L, new GenerateKnowledgeBaseQuestionsRequest("mid", 5, 2, 3));
 
       assertThat(response.questionGenStatus()).isEqualTo(QuestionGenStatus.QUEUED);
       assertThat(kb.getQuestionGenError()).isNull();
@@ -286,7 +285,7 @@ class QuestionGenerationAsyncTest {
       when(knowledgeBaseRepository.findById(1L)).thenReturn(Optional.of(kb));
       when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(kb));
       kb.setQuestionGenConfig(objectMapper.writeValueAsString(
-          new QuestionGenerationConfig("mid", 5, 2, 3, null)));
+          new QuestionGenerationConfig("mid", 5, 2, 3)));
       when(questionGenStreamProducer.sendGenerateTask(1L, "task-1", 1)).thenReturn(true);
 
       KnowledgeBaseQuestionGenerationService failingService =
@@ -340,7 +339,7 @@ class QuestionGenerationAsyncTest {
       )));
 
       generationService.executeGeneration(
-          1L, "task-1", new QuestionGenerationConfig("mid", 5, 2, 3, null));
+          1L, "task-1", new QuestionGenerationConfig("mid", 5, 2, 3));
 
       // 验证删除旧问题
       verify(questionRepository).deleteByKnowledgeBaseId(1L);
@@ -378,7 +377,7 @@ class QuestionGenerationAsyncTest {
       )));
 
       generationService.executeGeneration(
-          1L, "task-1", new QuestionGenerationConfig("mid", 2, 2, 3, null));
+          1L, "task-1", new QuestionGenerationConfig("mid", 2, 2, 3));
 
       ArgumentCaptor<List<KnowledgeBaseQuestionEntity>> captor =
           ArgumentCaptor.forClass(List.class);
@@ -412,7 +411,7 @@ class QuestionGenerationAsyncTest {
 
       assertThatThrownBy(() ->
           generationService.executeGeneration(
-              1L, "task-1", new QuestionGenerationConfig("mid", 5, 2, 3, null)))
+              1L, "task-1", new QuestionGenerationConfig("mid", 5, 2, 3)))
           .isInstanceOf(BusinessException.class)
           .hasMessageContaining("LLM调用超时");
 
@@ -428,7 +427,7 @@ class QuestionGenerationAsyncTest {
 
       // 不应抛异常，只是静默放弃
       generationService.executeGeneration(
-          1L, "old-task", new QuestionGenerationConfig("mid", 5, 2, 3, null));
+          1L, "old-task", new QuestionGenerationConfig("mid", 5, 2, 3));
 
       verify(questionRepository, never()).deleteByKnowledgeBaseId(any());
       verify(questionRepository, never()).saveAll(anyList());
@@ -457,7 +456,7 @@ class QuestionGenerationAsyncTest {
           });
 
       generationService.executeGeneration(
-          1L, "task-1", new QuestionGenerationConfig("mid", 5, 2, 3, null));
+          1L, "task-1", new QuestionGenerationConfig("mid", 5, 2, 3));
 
       verify(questionRepository, never()).deleteByKnowledgeBaseId(any());
       verify(questionRepository, never()).saveAll(anyList());
@@ -484,7 +483,7 @@ class QuestionGenerationAsyncTest {
       )));
 
       generationService.executeGeneration(
-          1L, "task-1", new QuestionGenerationConfig("mid", 2, 0, 3, null));
+          1L, "task-1", new QuestionGenerationConfig("mid", 2, 0, 3));
 
       ArgumentCaptor<List<KnowledgeBaseQuestionEntity>> captor =
           ArgumentCaptor.forClass(List.class);
@@ -517,7 +516,7 @@ class QuestionGenerationAsyncTest {
       )));
 
       generationService.executeGeneration(
-          1L, "task-1", new QuestionGenerationConfig("mid", 1, 0, 2, null));
+          1L, "task-1", new QuestionGenerationConfig("mid", 1, 0, 2));
 
       ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
       verify(structuredOutputInvoker).invoke(

@@ -18,6 +18,7 @@ import interview.guide.modules.interview.model.InterviewSessionDTO;
 import interview.guide.modules.interview.model.InterviewSessionEntity;
 import interview.guide.modules.interview.model.SubmitAnswerRequest;
 import interview.guide.modules.interview.model.SubmitAnswerResponse;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import interview.guide.modules.interview.model.InterviewSessionDTO.SessionStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -125,7 +126,6 @@ public class InterviewSessionService {
 
         // 基于 Skill 生成面试问题
         List<InterviewQuestionDTO> questions = questionService.generateQuestionsBySkill(
-            request.llmProvider(),
             skillId,
             difficulty,
             request.resumeText(),
@@ -135,6 +135,9 @@ public class InterviewSessionService {
             request.jdText()
         );
 
+        // 会话记录本次实际生效的 Chat 厂商，选型由激活指针决定（请求不再携带 provider）
+        String activeChatProvider = requireActiveChatProviderName();
+
         if (requestId != null) {
             try {
                 persistenceService.saveIdempotentSession(
@@ -142,7 +145,7 @@ public class InterviewSessionService {
                     request.resumeId(),
                     questions.size(),
                     questions,
-                    request.llmProvider(),
+                    activeChatProvider,
                     skillId,
                     difficulty,
                     requestId
@@ -159,7 +162,7 @@ public class InterviewSessionService {
         } else {
             try {
                 persistenceService.saveSession(sessionId, request.resumeId(),
-                    questions.size(), questions, request.llmProvider(), skillId, difficulty);
+                    questions.size(), questions, activeChatProvider, skillId, difficulty);
             } catch (Exception e) {
                 log.warn("保存面试会话到数据库失败: {}", e.getMessage());
             }
@@ -190,7 +193,6 @@ public class InterviewSessionService {
     }
 
     public InterviewSessionDTO createSessionFromQuestions(List<InterviewQuestionDTO> questions,
-                                                          String llmProvider,
                                                           String skillId,
                                                           String difficulty,
                                                           Long knowledgeBaseId,
@@ -201,7 +203,8 @@ public class InterviewSessionService {
 
         String sessionId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         persistenceService.saveSession(
-            sessionId, null, questions.size(), questions, llmProvider, skillId, difficulty,
+            sessionId, null, questions.size(), questions, requireActiveChatProviderName(),
+            skillId, difficulty,
             "KNOWLEDGE_BASE", knowledgeBaseId, interviewCategory);
         sessionCache.saveSession(sessionId, "", null, knowledgeBaseId, interviewCategory,
             questions, 0, SessionStatus.CREATED);
@@ -216,6 +219,14 @@ public class InterviewSessionService {
             knowledgeBaseId,
             interviewCategory
         );
+    }
+
+    /**
+     * 当前生效的 Chat 接入点厂商名，写入 interview_session.llm_provider 只做记录，
+     * 不参与选型；未配置可用接入点时由 requireActive 抛 AI_NOT_CONFIGURED。
+     */
+    private String requireActiveChatProviderName() {
+        return llmProviderRegistry.requireActive(ProviderKind.CHAT).provider().name();
     }
 
     private String normalizeRequestId(String requestId) {
@@ -586,13 +597,8 @@ public class InterviewSessionService {
 
         List<InterviewQuestionDTO> questions = session.getQuestions(objectMapper);
 
-        // 获取 LLM 客户端
-        String provider = null;
-        Optional<InterviewSessionEntity> entityOpt = persistenceService.findBySessionId(sessionId);
-        if (entityOpt.isPresent()) {
-            provider = entityOpt.get().getLlmProvider();
-        }
-        ChatClient chatClient = llmProviderRegistry.getChatClientOrDefault(provider);
+        // 获取 LLM 客户端：激活指针决定用哪个接入点，会话记录不再参与选型
+        ChatClient chatClient = llmProviderRegistry.getChatClient();
 
         InterviewReportDTO report = evaluationService.evaluateInterview(
             chatClient,
