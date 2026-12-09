@@ -80,6 +80,11 @@ public class ApiKeyEncryptionService {
   }
 
   public String decrypt(String nonceBase64, String ciphertextBase64) {
+    // 本地推理厂商（LM Studio / Ollama）没有 key，密文与 nonce 双双为空是合法状态。
+    if (ciphertextBase64 == null || ciphertextBase64.isBlank()
+        || nonceBase64 == null || nonceBase64.isBlank()) {
+      return null;
+    }
     try {
       byte[] nonce = Base64.getDecoder().decode(nonceBase64);
       byte[] ciphertext = Base64.getDecoder().decode(ciphertextBase64);

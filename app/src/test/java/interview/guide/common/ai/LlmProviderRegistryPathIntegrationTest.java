@@ -1,8 +1,14 @@
 package interview.guide.common.ai;
 
 import com.sun.net.httpserver.HttpServer;
-import interview.guide.common.config.LlmProviderProperties;
-import interview.guide.common.config.LlmProviderProperties.ProviderConfig;
+import interview.guide.modules.llmprovider.model.KindConfigCodec;
+import interview.guide.modules.llmprovider.model.LlmActiveBindingEntity;
+import interview.guide.modules.llmprovider.model.LlmProviderEntity;
+import interview.guide.modules.llmprovider.model.ProviderCode;
+import interview.guide.modules.llmprovider.model.ProviderKind;
+import interview.guide.modules.llmprovider.repository.LlmActiveBindingRepository;
+import interview.guide.modules.llmprovider.repository.LlmProviderRepository;
+import interview.guide.modules.llmprovider.service.ApiKeyEncryptionService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -10,24 +16,27 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.model.tool.DefaultToolCallingManager;
 import org.springframework.ai.model.tool.ToolCallingManager;
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
+import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 回归测试：确保 base-url 末尾已带 {@code /v1}（如阿里 DashScope 的 compatible-mode）
  * 时，不会再被拼成 {@code .../v1/v1/chat/completions}（Spring AI OpenAiApi 的默认行为）。
  *
  * <p>真实场景下：UI 上点 "测试连接" 走的是 {@link interview.guide.modules.llmprovider
- * .service.LlmProviderConfigService#testProvider}（自己拼路径，所以 OK），但模拟面试
+ * .service.LlmProviderConfigService#testConfig}（自己拼路径，所以 OK），但模拟面试
  * 调用走 {@link LlmProviderRegistry} → Spring AI {@code OpenAiApi}，之前会 404。
  */
 @DisplayName("LlmProviderRegistry 真实 HTTP 路径回归")
@@ -73,17 +82,31 @@ class LlmProviderRegistryPathIntegrationTest {
   }
 
   private LlmProviderRegistry buildRegistryFor(String baseUrl) {
-    LlmProviderProperties properties = new LlmProviderProperties();
-    ProviderConfig config = new ProviderConfig();
-    config.setBaseUrl(baseUrl);
-    config.setApiKey("test-key");
-    config.setModel("test-model");
-    Map<String, ProviderConfig> providers = new HashMap<>();
-    providers.put("probe", config);
-    properties.setProviders(providers);
-    properties.setDefaultProvider("probe");
+    LlmProviderEntity row = new LlmProviderEntity();
+    row.setId(1L);
+    row.setKind(ProviderKind.CHAT);
+    row.setProvider(ProviderCode.CUSTOM);
+    row.setName("probe");
+    row.setBaseUrl(baseUrl);
+    row.setApiKeyCiphertext("cipher");
+    row.setApiKeyNonce("nonce");
+    row.setConfig("{\"model\":\"test-model\",\"temperature\":0.2}");
+    row.setUpdatedAt(LocalDateTime.now());
+
+    LlmActiveBindingEntity pointer = new LlmActiveBindingEntity();
+    pointer.setKind(ProviderKind.CHAT);
+    pointer.setBindingId(1L);
+
+    LlmProviderRepository providerRepository = mock(LlmProviderRepository.class);
+    LlmActiveBindingRepository bindingRepository = mock(LlmActiveBindingRepository.class);
+    ApiKeyEncryptionService encryptionService = mock(ApiKeyEncryptionService.class);
+    when(bindingRepository.findByKind(ProviderKind.CHAT)).thenReturn(Optional.of(pointer));
+    when(providerRepository.findById(1L)).thenReturn(Optional.of(row));
+    when(encryptionService.decrypt("nonce", "cipher")).thenReturn("test-key");
+
     ToolCallingManager toolCallingManager = DefaultToolCallingManager.builder().build();
-    return new LlmProviderRegistry(properties, toolCallingManager, null, null);
+    return new LlmProviderRegistry(null, providerRepository, bindingRepository, encryptionService,
+        new KindConfigCodec(new ObjectMapper()), toolCallingManager, null, null);
   }
 
   @Test
@@ -92,7 +115,7 @@ class LlmProviderRegistryPathIntegrationTest {
     LlmProviderRegistry registry =
         buildRegistryFor("http://127.0.0.1:" + port + "/compatible-mode/v1");
 
-    ChatClient client = registry.getChatClient("probe");
+    ChatClient client = registry.getChatClient();
     client.prompt("hi").call().content();
 
     assertThat(receivedPaths).hasSize(1);
@@ -106,7 +129,7 @@ class LlmProviderRegistryPathIntegrationTest {
   void baseUrlWithoutVersion_defaultPath() {
     LlmProviderRegistry registry = buildRegistryFor("http://127.0.0.1:" + port);
 
-    ChatClient client = registry.getChatClient("probe");
+    ChatClient client = registry.getChatClient();
     client.prompt("hi").call().content();
 
     assertThat(receivedPaths).hasSize(1);
@@ -118,7 +141,7 @@ class LlmProviderRegistryPathIntegrationTest {
   void baseUrlWithV3_noDoubleVersion() {
     LlmProviderRegistry registry = buildRegistryFor("http://127.0.0.1:" + port + "/api/v3");
 
-    ChatClient client = registry.getChatClient("probe");
+    ChatClient client = registry.getChatClient();
     client.prompt("hi").call().content();
 
     assertThat(receivedPaths).hasSize(1);
