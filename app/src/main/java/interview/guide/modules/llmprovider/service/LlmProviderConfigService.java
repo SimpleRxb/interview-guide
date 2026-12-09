@@ -2,727 +2,455 @@ package interview.guide.modules.llmprovider.service;
 
 import interview.guide.common.ai.ApiPathResolver;
 import interview.guide.common.ai.LlmProviderRegistry;
-import interview.guide.common.config.LlmProviderProperties;
-import interview.guide.common.config.LlmProviderProperties.ProviderConfig;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
-import interview.guide.modules.llmprovider.dto.AsrConfigDTO;
-import interview.guide.modules.llmprovider.dto.AsrConfigRequest;
-import interview.guide.modules.llmprovider.dto.CreateProviderRequest;
-import interview.guide.modules.llmprovider.dto.DefaultProviderDTO;
-import interview.guide.modules.llmprovider.dto.ProviderDTO;
+import interview.guide.modules.llmprovider.dto.ActivateRequest;
+import interview.guide.modules.llmprovider.dto.AiStatusResponse;
+import interview.guide.modules.llmprovider.dto.KindStatus;
+import interview.guide.modules.llmprovider.dto.ProviderConfigDTO;
 import interview.guide.modules.llmprovider.dto.ProviderTestResult;
-import interview.guide.modules.llmprovider.dto.TtsConfigDTO;
-import interview.guide.modules.llmprovider.dto.TtsConfigRequest;
-import interview.guide.modules.llmprovider.dto.UpdateProviderRequest;
-import interview.guide.modules.llmprovider.model.LlmGlobalSettingEntity;
+import interview.guide.modules.llmprovider.dto.SaveProviderConfigRequest;
+import interview.guide.modules.llmprovider.dto.UpdateProviderConfigRequest;
+import interview.guide.modules.llmprovider.dto.VendorTemplateDTO;
+import interview.guide.modules.llmprovider.model.AsrConfig;
+import interview.guide.modules.llmprovider.model.ChatConfig;
+import interview.guide.modules.llmprovider.model.EmbeddingConfig;
+import interview.guide.modules.llmprovider.model.KindConfig;
+import interview.guide.modules.llmprovider.model.KindConfigCodec;
+import interview.guide.modules.llmprovider.model.LlmActiveBindingEntity;
 import interview.guide.modules.llmprovider.model.LlmProviderEntity;
-import interview.guide.modules.llmprovider.repository.LlmGlobalSettingRepository;
+import interview.guide.modules.llmprovider.model.ModelProviderCatalog;
+import interview.guide.modules.llmprovider.model.ProviderCode;
+import interview.guide.modules.llmprovider.model.ProviderKind;
+import interview.guide.modules.llmprovider.repository.LlmActiveBindingRepository;
 import interview.guide.modules.llmprovider.repository.LlmProviderRepository;
-import interview.guide.modules.voiceinterview.config.VoiceInterviewProperties;
-import interview.guide.modules.voiceinterview.service.QwenAsrService;
-import interview.guide.modules.voiceinterview.service.QwenTtsService;
-import jakarta.annotation.PostConstruct;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.Socket;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.http.client.HttpClientSettings;
 import org.springframework.boot.http.client.InetAddressFilter;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
-import java.io.IOException;
-import java.net.InetAddress;
-import java.net.URI;
-import java.time.Duration;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
-import java.util.function.Consumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
+/**
+ * 模型接入点的配置管理：按类型（kind）增删改查，用激活指针决定当前生效的接入点。
+ * 配置只落库，不再写回 application.yml / .env；客户端缓存的失效时机放在事务提交后。
+ */
 @Service
 @Slf4j
 public class LlmProviderConfigService {
 
-  private final LlmProviderProperties properties;
-  private final LlmProviderRegistry registry;
+  private static final Duration CONNECTIVITY_CONNECT_TIMEOUT = Duration.ofSeconds(5);
+  private static final Duration CONNECTIVITY_READ_TIMEOUT = Duration.ofSeconds(10);
+  private static final int SOCKET_PROBE_TIMEOUT_MS = 5000;
+
   private final LlmProviderRepository providerRepository;
-  private final LlmGlobalSettingRepository globalSettingRepository;
+  private final LlmActiveBindingRepository bindingRepository;
   private final ApiKeyEncryptionService encryptionService;
-  private final String yamlPath;
-  private final String envPath;
-  private final ReentrantReadWriteLock rwLock = new ReentrantReadWriteLock();
-  private final VoiceInterviewProperties voiceProperties;
-  private final QwenAsrService asrService;
-  private final QwenTtsService ttsService;
+  private final KindConfigCodec configCodec;
+  private final LlmProviderRegistry registry;
+  private final ObjectMapper objectMapper;
 
-  @Autowired
   public LlmProviderConfigService(
-      LlmProviderProperties properties,
-      LlmProviderRegistry registry,
       LlmProviderRepository providerRepository,
-      LlmGlobalSettingRepository globalSettingRepository,
+      LlmActiveBindingRepository bindingRepository,
       ApiKeyEncryptionService encryptionService,
-      VoiceInterviewProperties voiceProperties,
-      QwenAsrService asrService,
-      QwenTtsService ttsService) {
-    this.properties = properties;
-    this.registry = registry;
-    this.providerRepository = providerRepository;
-    this.globalSettingRepository = globalSettingRepository;
-    this.encryptionService = encryptionService;
-    this.yamlPath = properties.getConfigYamlPath();
-    this.envPath = properties.getConfigEnvPath();
-    this.voiceProperties = voiceProperties;
-    this.asrService = asrService;
-    this.ttsService = ttsService;
-  }
-
-  public LlmProviderConfigService(
-      LlmProviderProperties properties,
+      KindConfigCodec configCodec,
       LlmProviderRegistry registry,
-      VoiceInterviewProperties voiceProperties,
-      QwenAsrService asrService,
-      QwenTtsService ttsService) {
-    this(properties, registry, null, null, null, voiceProperties, asrService, ttsService);
+      ObjectMapper objectMapper) {
+    this.providerRepository = providerRepository;
+    this.bindingRepository = bindingRepository;
+    this.encryptionService = encryptionService;
+    this.configCodec = configCodec;
+    this.registry = registry;
+    this.objectMapper = objectMapper;
   }
 
-  @PostConstruct
-  void validateWritablePaths() {
-    ensureParentWritable(yamlPath, "config-yaml-path");
-    ensureParentWritable(envPath, "config-env-path");
+  // ===== 读 =====
+
+  public List<ProviderConfigDTO> listConfigs() {
+    List<Long> activeIds = activeBindingIds();
+    return providerRepository.findAllByOrderByKindAscNameAsc().stream()
+        .map(row -> toDTO(row, activeIds.contains(row.getId())))
+        .toList();
   }
 
-  private void ensureParentWritable(String rawPath, String label) {
-    if (rawPath == null || rawPath.isBlank()) {
-      log.warn("{} is not configured; runtime Provider edits will be skipped", label);
-      return;
-    }
-    Path parent = Path.of(rawPath).toAbsolutePath().getParent();
-    if (parent == null) {
-      return;
-    }
-    try {
-      Files.createDirectories(parent);
-    } catch (IOException e) {
-      throw new BusinessException(ErrorCode.PROVIDER_CONFIG_WRITE_FAILED,
-          label + " 的父目录不可创建: " + parent, e);
-    }
-    if (!Files.isWritable(parent)) {
-      throw new BusinessException(ErrorCode.PROVIDER_CONFIG_WRITE_FAILED,
-          label + " 的父目录不可写: " + parent);
-    }
-    log.info("{} resolved to {} (parent writable)", label, rawPath);
+  public ProviderConfigDTO getConfig(Long id) {
+    LlmProviderEntity row = getRowOrThrow(id);
+    boolean active = bindingRepository.findByKind(row.getKind())
+        .map(pointer -> id.equals(pointer.getBindingId()))
+        .orElse(false);
+    return toDTO(row, active);
   }
 
-  // ===== Read operations (read lock) =====
-
-  public List<ProviderDTO> listProviders() {
-    rwLock.readLock().lock();
-    try {
-      if (!isDatabaseBacked()) {
-        Map<String, ProviderConfig> providers = properties.getProviders();
-        if (providers == null) return List.of();
-        return providers.entrySet().stream()
-            .map(e -> ProviderDTO.builder()
-                .id(e.getKey())
-                .baseUrl(e.getValue().getBaseUrl())
-                .maskedApiKey(maskApiKey(e.getValue().getApiKey()))
-                .model(e.getValue().getModel())
-                .embeddingModel(e.getValue().getEmbeddingModel())
-                .embeddingDimensions(resolveEmbeddingDimensions(e.getValue().getEmbeddingDimensions()))
-                .supportsEmbedding(Boolean.TRUE.equals(e.getValue().getSupportsEmbedding())
-                    || trimOrNull(e.getValue().getEmbeddingModel()) != null)
-                .temperature(e.getValue().getTemperature())
-                .defaultChatProvider(e.getKey().equals(properties.getDefaultProvider()))
-                .defaultEmbeddingProvider(e.getKey().equals(properties.getDefaultEmbeddingProvider()))
-                .build())
-            .toList();
-      }
-      LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
-      return providerRepository.findAll().stream()
-          .map(provider -> ProviderDTO.builder()
-              .id(provider.getId())
-              .baseUrl(provider.getBaseUrl())
-              .maskedApiKey(maskApiKey(decryptApiKey(provider)))
-              .model(provider.getModel())
-              .embeddingModel(provider.getEmbeddingModel())
-              .embeddingDimensions(resolveEmbeddingDimensions(provider.getEmbeddingDimensions()))
-              .supportsEmbedding(provider.isSupportsEmbedding())
-              .temperature(provider.getTemperature())
-              .defaultChatProvider(provider.getId().equals(setting.getDefaultChatProviderId()))
-              .defaultEmbeddingProvider(provider.getId().equals(setting.getDefaultEmbeddingProviderId()))
-              .build())
-          .toList();
-    } finally {
-      rwLock.readLock().unlock();
-    }
+  public AiStatusResponse status() {
+    return new AiStatusResponse(
+        kindStatus(ProviderKind.CHAT),
+        kindStatus(ProviderKind.EMBEDDING),
+        kindStatus(ProviderKind.ASR),
+        kindStatus(ProviderKind.TTS));
   }
 
-  public ProviderDTO getProvider(String id) {
-    rwLock.readLock().lock();
-    try {
-      if (!isDatabaseBacked()) {
-        ProviderConfig config = getLegacyProviderConfigOrThrow(id);
-        return ProviderDTO.builder()
-            .id(id)
-            .baseUrl(config.getBaseUrl())
-            .maskedApiKey(maskApiKey(config.getApiKey()))
-            .model(config.getModel())
-            .embeddingModel(config.getEmbeddingModel())
-            .embeddingDimensions(resolveEmbeddingDimensions(config.getEmbeddingDimensions()))
-            .supportsEmbedding(Boolean.TRUE.equals(config.getSupportsEmbedding())
-                || trimOrNull(config.getEmbeddingModel()) != null)
-            .temperature(config.getTemperature())
-            .defaultChatProvider(id.equals(properties.getDefaultProvider()))
-            .defaultEmbeddingProvider(id.equals(properties.getDefaultEmbeddingProvider()))
-            .build();
-      }
-      LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
-      LlmProviderEntity provider = getProviderEntityOrThrow(id);
-      return ProviderDTO.builder()
-          .id(id)
-          .baseUrl(provider.getBaseUrl())
-          .maskedApiKey(maskApiKey(decryptApiKey(provider)))
-          .model(provider.getModel())
-          .embeddingModel(provider.getEmbeddingModel())
-          .embeddingDimensions(resolveEmbeddingDimensions(provider.getEmbeddingDimensions()))
-          .supportsEmbedding(provider.isSupportsEmbedding())
-          .temperature(provider.getTemperature())
-          .defaultChatProvider(id.equals(setting.getDefaultChatProviderId()))
-          .defaultEmbeddingProvider(id.equals(setting.getDefaultEmbeddingProviderId()))
-          .build();
-    } finally {
-      rwLock.readLock().unlock();
-    }
+  /** 判据完全复用 registry，避免出现"横幅说已配置、调用时报 7006"。 */
+  private KindStatus kindStatus(ProviderKind kind) {
+    return registry.findActive(kind)
+        .map(resolved -> new KindStatus(true, resolved.provider().name(),
+            resolved.name(), resolved.config().model()))
+        .orElseGet(KindStatus::notConfigured);
   }
 
-  public DefaultProviderDTO getDefaultProvider() {
-    rwLock.readLock().lock();
-    try {
-      if (!isDatabaseBacked()) {
-        return new DefaultProviderDTO(properties.getDefaultProvider(), properties.getDefaultEmbeddingProvider());
-      }
-      LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
-      return new DefaultProviderDTO(
-          setting.getDefaultChatProviderId(),
-          setting.getDefaultEmbeddingProviderId());
-    } finally {
-      rwLock.readLock().unlock();
-    }
+  public List<VendorTemplateDTO> catalog() {
+    return ModelProviderCatalog.all().stream().map(VendorTemplateDTO::from).toList();
   }
 
-  public AsrConfigDTO getAsrConfig() {
-    rwLock.readLock().lock();
-    try {
-      VoiceInterviewProperties.AsrConfig asr = voiceProperties.getQwen().getAsr();
-      return AsrConfigDTO.builder()
-          .url(asr.getUrl())
-          .model(asr.getModel())
-          .maskedApiKey(maskApiKey(asr.getApiKey()))
-          .language(asr.getLanguage())
-          .format(asr.getFormat())
-          .sampleRate(asr.getSampleRate())
-          .enableTurnDetection(asr.isEnableTurnDetection())
-          .turnDetectionType(asr.getTurnDetectionType())
-          .turnDetectionThreshold(asr.getTurnDetectionThreshold())
-          .turnDetectionSilenceDurationMs(asr.getTurnDetectionSilenceDurationMs())
-          .build();
-    } finally {
-      rwLock.readLock().unlock();
-    }
+  private List<Long> activeBindingIds() {
+    return bindingRepository.findAll().stream()
+        .map(LlmActiveBindingEntity::getBindingId)
+        .filter(Objects::nonNull)
+        .toList();
   }
 
-  public TtsConfigDTO getTtsConfig() {
-    rwLock.readLock().lock();
-    try {
-      VoiceInterviewProperties.QwenTtsConfig tts = voiceProperties.getQwen().getTts();
-      return TtsConfigDTO.builder()
-          .model(tts.getModel())
-          .maskedApiKey(maskApiKey(tts.getApiKey()))
-          .voice(tts.getVoice())
-          .format(tts.getFormat())
-          .sampleRate(tts.getSampleRate())
-          .mode(tts.getMode())
-          .languageType(tts.getLanguageType())
-          .speechRate(tts.getSpeechRate())
-          .volume(tts.getVolume())
-          .build();
-    } finally {
-      rwLock.readLock().unlock();
-    }
+  private ProviderConfigDTO toDTO(LlmProviderEntity row, boolean active) {
+    return ProviderConfigDTO.builder()
+        .id(row.getId())
+        .kind(row.getKind())
+        .provider(row.getProvider())
+        .name(row.getName())
+        .baseUrl(row.getBaseUrl())
+        .maskedApiKey(maskApiKey(encryptionService.decrypt(
+            row.getApiKeyNonce(), row.getApiKeyCiphertext())))
+        .active(active)
+        .config(configCodec.parse(row.getKind(), row.getConfig()))
+        .build();
   }
 
-  public ProviderTestResult testProvider(String id) {
-    rwLock.readLock().lock();
-    try {
-      ProviderRuntimeConfig config = isDatabaseBacked()
-          ? getProviderRuntimeConfigOrThrow(id)
-          : toRuntimeConfig(getLegacyProviderConfigOrThrow(id));
-      return doTestProvider(config, id);
-    } finally {
-      rwLock.readLock().unlock();
-    }
-  }
-
-  public ProviderTestResult testAsrConfig() {
-    rwLock.readLock().lock();
-    try {
-      VoiceInterviewProperties.AsrConfig asr = voiceProperties.getQwen().getAsr();
-      try {
-        java.net.URI wsUri = java.net.URI.create(asr.getUrl());
-        String host = wsUri.getHost();
-        int port = wsUri.getPort() > 0 ? wsUri.getPort() : (wsUri.getScheme().equals("wss") ? 443 : 80);
-        java.net.InetSocketAddress address = new java.net.InetSocketAddress(host, port);
-        java.net.Socket socket = new java.net.Socket();
-        socket.connect(address, 5000);
-        socket.close();
-        return ProviderTestResult.builder()
-            .success(true)
-            .message("ASR 服务网络端口可达: " + host + "；尚未验证 API Key、模型权限及语音识别能力")
-            .model(asr.getModel())
-            .build();
-      } catch (Exception e) {
-        return ProviderTestResult.builder()
-            .success(false)
-            .message("ASR 连接失败: " + e.getMessage())
-            .model(asr.getModel())
-            .build();
-      }
-    } finally {
-      rwLock.readLock().unlock();
-    }
-  }
-
-  // ===== Write operations (write lock) =====
-
-  @Transactional
-  public void createProvider(CreateProviderRequest request) {
-    rwLock.writeLock().lock();
-    try {
-      if (!isDatabaseBacked()) {
-        createProviderLegacy(request);
-        return;
-      }
-      String providerId = trimOrNull(request.id());
-      if (providerRepository.existsById(providerId)) {
-        throw new BusinessException(ErrorCode.PROVIDER_ALREADY_EXISTS,
-            "Provider '" + request.id() + "' 已存在");
-      }
-      String baseUrl = requireNonBlank(request.baseUrl(), "baseUrl");
-      String model = requireNonBlank(request.model(), "model");
-      String apiKey = requireNonBlank(request.apiKey(), "apiKey");
-      String embeddingModel = trimOrNull(request.embeddingModel());
-      Integer embeddingDimensions = resolveEmbeddingDimensions(request.embeddingDimensions());
-      boolean supportsEmbedding = request.supportsEmbedding() != null
-          ? request.supportsEmbedding()
-          : embeddingModel != null;
-      validateEmbeddingConfig(supportsEmbedding, embeddingModel, embeddingDimensions);
-
-      ApiKeyEncryptionService.EncryptedValue encrypted = encryptionService.encrypt(apiKey);
-      providerRepository.save(LlmProviderEntity.builder()
-          .id(providerId)
-          .baseUrl(baseUrl)
-          .apiKeyNonce(encrypted.nonce())
-          .apiKeyCiphertext(encrypted.ciphertext())
-          .model(model)
-          .embeddingModel(embeddingModel)
-          .embeddingDimensions(embeddingDimensions)
-          .supportsEmbedding(supportsEmbedding)
-          .temperature(request.temperature())
-          .enabled(true)
-          .builtin(false)
-          .build());
-      registry.reload();
-      log.info("Created provider: id={}, baseUrl={}, model={}", providerId, baseUrl, model);
-    } finally {
-      rwLock.writeLock().unlock();
-    }
-  }
-
-  @Transactional
-  public void updateProvider(String id, UpdateProviderRequest request) {
-    rwLock.writeLock().lock();
-    try {
-      if (!isDatabaseBacked()) {
-        updateProviderLegacy(id, request);
-        return;
-      }
-      LlmProviderEntity provider = getProviderEntityOrThrow(id);
-
-      String trimmedBaseUrl = trimOrNull(request.baseUrl());
-      if (request.baseUrl() != null && trimmedBaseUrl == null) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST, "baseUrl 不能为空字符串");
-      }
-      String trimmedModel = trimOrNull(request.model());
-      if (request.model() != null && trimmedModel == null) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST, "model 不能为空字符串");
-      }
-      String trimmedApiKey = trimOrNull(request.apiKey());
-      if (request.apiKey() != null && trimmedApiKey == null) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST, "apiKey 不能为空字符串");
-      }
-
-      if (trimmedBaseUrl != null) provider.setBaseUrl(trimmedBaseUrl);
-      if (trimmedModel != null) provider.setModel(trimmedModel);
-      if (request.embeddingModel() != null) {
-        provider.setEmbeddingModel(trimOrNull(request.embeddingModel()));
-      }
-      if (request.embeddingDimensions() != null) {
-        provider.setEmbeddingDimensions(resolveEmbeddingDimensions(request.embeddingDimensions()));
-      }
-      if (request.supportsEmbedding() != null) {
-        provider.setSupportsEmbedding(request.supportsEmbedding());
-      }
-      validateEmbeddingConfig(
-          provider.isSupportsEmbedding(),
-          provider.getEmbeddingModel(),
-          resolveEmbeddingDimensions(provider.getEmbeddingDimensions()));
-      if (request.temperature() != null) {
-        provider.setTemperature(request.temperature());
-      }
-      if (trimmedApiKey != null) {
-        ApiKeyEncryptionService.EncryptedValue encrypted = encryptionService.encrypt(trimmedApiKey);
-        provider.setApiKeyNonce(encrypted.nonce());
-        provider.setApiKeyCiphertext(encrypted.ciphertext());
-      }
-
-      providerRepository.save(provider);
-      registry.reload();
-      log.info("Updated provider: id={}", id);
-    } finally {
-      rwLock.writeLock().unlock();
-    }
-  }
-
-  @Transactional
-  public void deleteProvider(String id) {
-    rwLock.writeLock().lock();
-    try {
-      if (!isDatabaseBacked()) {
-        deleteProviderLegacy(id);
-        return;
-      }
-      LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
-      if (id.equals(setting.getDefaultChatProviderId()) || id.equals(setting.getDefaultEmbeddingProviderId())) {
-        throw new BusinessException(ErrorCode.PROVIDER_DEFAULT_CANNOT_DELETE,
-            "默认 Provider '" + id + "' 不可删除，请先切换默认 Provider");
-      }
-      getProviderEntityOrThrow(id);
-
-      providerRepository.deleteById(id);
-      registry.reload();
-      log.info("Deleted provider: id={}", id);
-    } finally {
-      rwLock.writeLock().unlock();
-    }
-  }
-
-  @Transactional
-  public void updateDefaultProvider(DefaultProviderDTO request) {
-    rwLock.writeLock().lock();
-    try {
-      if (!isDatabaseBacked()) {
-        updateDefaultProviderLegacy(request);
-        return;
-      }
-      String providerId = trimOrNull(request.defaultProvider());
-      if (providerId == null) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST, "defaultProvider 不能为空");
-      }
-      getProviderEntityOrThrow(providerId);
-      LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
-      setting.setDefaultChatProviderId(providerId);
-      globalSettingRepository.save(setting);
-      registry.reload();
-      log.info("Updated default provider: {}", providerId);
-    } finally {
-      rwLock.writeLock().unlock();
-    }
-  }
-
-  @Transactional
-  public void updateDefaultEmbeddingProvider(DefaultProviderDTO request) {
-    rwLock.writeLock().lock();
-    try {
-      String providerId = trimOrNull(request.defaultEmbeddingProvider());
-      if (providerId == null) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST, "defaultEmbeddingProvider 不能为空");
-      }
-      LlmProviderEntity provider = getProviderEntityOrThrow(providerId);
-      String embeddingModel = trimOrNull(provider.getEmbeddingModel());
-      if (!provider.isSupportsEmbedding() || embeddingModel == null) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST,
-            "Provider '" + providerId + "' 不支持 Embedding，不能设为默认向量服务");
-      }
-      validateEmbeddingConfig(
-          true,
-          embeddingModel,
-          resolveEmbeddingDimensions(provider.getEmbeddingDimensions()));
-      LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
-      setting.setDefaultEmbeddingProviderId(providerId);
-      globalSettingRepository.save(setting);
-      registry.reload();
-      log.info("Updated default embedding provider: {}", providerId);
-    } finally {
-      rwLock.writeLock().unlock();
-    }
-  }
-
-  public void updateAsrConfig(AsrConfigRequest request) {
-    rwLock.writeLock().lock();
-    try {
-      VoiceInterviewProperties.AsrConfig asr = voiceProperties.getQwen().getAsr();
-      VoiceInterviewProperties.QwenTtsConfig tts = voiceProperties.getQwen().getTts();
-      if (request.url() != null) asr.setUrl(request.url());
-      if (request.model() != null) asr.setModel(request.model());
-      if (request.language() != null) asr.setLanguage(request.language());
-      if (request.format() != null) asr.setFormat(request.format());
-      if (request.sampleRate() != null) asr.setSampleRate(request.sampleRate());
-      if (request.enableTurnDetection() != null) asr.setEnableTurnDetection(request.enableTurnDetection());
-      if (request.turnDetectionType() != null) asr.setTurnDetectionType(request.turnDetectionType());
-      if (request.turnDetectionThreshold() != null) asr.setTurnDetectionThreshold(request.turnDetectionThreshold());
-      if (request.turnDetectionSilenceDurationMs() != null) asr.setTurnDetectionSilenceDurationMs(request.turnDetectionSilenceDurationMs());
-      if (request.apiKey() != null) {
-        asr.setApiKey(request.apiKey());
-        tts.setApiKey(request.apiKey());
-        updateEnvValue("AI_BAILIAN_API_KEY", request.apiKey());
-      }
-
-      writeAsrConfigToYaml(asr);
-      asrService.reload(voiceProperties);
-      if (request.apiKey() != null) {
-        ttsService.reload(voiceProperties);
-      }
-      log.info("Updated ASR config");
-    } finally {
-      rwLock.writeLock().unlock();
-    }
-  }
-
-  public void updateTtsConfig(TtsConfigRequest request) {
-    rwLock.writeLock().lock();
-    try {
-      VoiceInterviewProperties.AsrConfig asr = voiceProperties.getQwen().getAsr();
-      VoiceInterviewProperties.QwenTtsConfig tts = voiceProperties.getQwen().getTts();
-      if (request.model() != null) tts.setModel(request.model());
-      if (request.voice() != null) tts.setVoice(request.voice());
-      if (request.format() != null) tts.setFormat(request.format());
-      if (request.sampleRate() != null) tts.setSampleRate(request.sampleRate());
-      if (request.mode() != null) tts.setMode(request.mode());
-      if (request.languageType() != null) tts.setLanguageType(request.languageType());
-      if (request.speechRate() != null) tts.setSpeechRate(request.speechRate());
-      if (request.volume() != null) tts.setVolume(request.volume());
-      if (request.apiKey() != null) {
-        tts.setApiKey(request.apiKey());
-        asr.setApiKey(request.apiKey());
-        updateEnvValue("AI_BAILIAN_API_KEY", request.apiKey());
-      }
-
-      writeTtsConfigToYaml(tts);
-      ttsService.reload(voiceProperties);
-      if (request.apiKey() != null) {
-        asrService.reload(voiceProperties);
-      }
-      log.info("Updated TTS config");
-    } finally {
-      rwLock.writeLock().unlock();
-    }
-  }
-
-  public void reloadProviders() {
-    registry.reload();
-    log.info("Manual provider reload triggered");
-  }
-
-  // ===== Internal helpers =====
-
-  private boolean isDatabaseBacked() {
-    return providerRepository != null && globalSettingRepository != null && encryptionService != null;
-  }
-
-  private Map<String, ProviderConfig> getLegacyProvidersOrThrow() {
-    Map<String, ProviderConfig> providers = properties.getProviders();
-    if (providers == null) {
-      throw new BusinessException(ErrorCode.PROVIDER_CONFIG_READ_FAILED,
-          "Provider 配置未初始化");
-    }
-    return providers;
-  }
-
-  ProviderConfig getLegacyProviderConfigOrThrow(String id) {
-    ProviderConfig config = getLegacyProvidersOrThrow().get(id);
-    if (config == null) {
-      throw new BusinessException(ErrorCode.PROVIDER_NOT_FOUND,
-          "Provider '" + id + "' 不存在");
-    }
-    return config;
-  }
-
-  private void createProviderLegacy(CreateProviderRequest request) {
-    Map<String, ProviderConfig> providers = getLegacyProvidersOrThrow();
-    if (providers.containsKey(request.id())) {
-      throw new BusinessException(ErrorCode.PROVIDER_ALREADY_EXISTS,
-          "Provider '" + request.id() + "' 已存在");
-    }
-
-    ProviderConfig config = new ProviderConfig();
-    config.setBaseUrl(request.baseUrl());
-    config.setApiKey(request.apiKey());
-    config.setModel(request.model());
-    config.setEmbeddingModel(request.embeddingModel());
-    config.setEmbeddingDimensions(request.embeddingDimensions());
-    config.setSupportsEmbedding(request.supportsEmbedding());
-    config.setTemperature(request.temperature());
-    providers.put(request.id(), config);
-
-    String envKey = toEnvKey(request.id());
-    writeProviderToYaml(request.id(), config, envKey);
-    writeEnvValue(envKey, request.apiKey());
-    registry.reload();
-  }
-
-  private void updateProviderLegacy(String id, UpdateProviderRequest request) {
-    ProviderConfig config = getLegacyProviderConfigOrThrow(id);
-    String trimmedBaseUrl = trimOrNull(request.baseUrl());
-    if (request.baseUrl() != null && trimmedBaseUrl == null) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, "baseUrl 不能为空字符串");
-    }
-    String trimmedModel = trimOrNull(request.model());
-    if (request.model() != null && trimmedModel == null) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, "model 不能为空字符串");
-    }
-    String trimmedApiKey = trimOrNull(request.apiKey());
-    if (request.apiKey() != null && trimmedApiKey == null) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, "apiKey 不能为空字符串");
-    }
-
-    if (trimmedBaseUrl != null) config.setBaseUrl(trimmedBaseUrl);
-    if (trimmedModel != null) config.setModel(trimmedModel);
-    if (request.embeddingModel() != null) {
-      config.setEmbeddingModel(trimOrNull(request.embeddingModel()));
-    }
-    if (request.embeddingDimensions() != null) {
-      config.setEmbeddingDimensions(resolveEmbeddingDimensions(request.embeddingDimensions()));
-    }
-    if (request.supportsEmbedding() != null) {
-      config.setSupportsEmbedding(request.supportsEmbedding());
-    }
-    if (request.temperature() != null) {
-      config.setTemperature(request.temperature());
-    }
-    if (trimmedApiKey != null) {
-      config.setApiKey(trimmedApiKey);
-      updateEnvValue(toEnvKey(id), trimmedApiKey);
-    }
-
-    writeProviderToYaml(id, config, toEnvKey(id));
-    registry.reload();
-  }
-
-  private void deleteProviderLegacy(String id) {
-    if (id.equals(properties.getDefaultProvider())) {
-      throw new BusinessException(ErrorCode.PROVIDER_DEFAULT_CANNOT_DELETE,
-          "默认 Provider '" + id + "' 不可删除，请先切换默认 Provider");
-    }
-    getLegacyProviderConfigOrThrow(id);
-    getLegacyProvidersOrThrow().remove(id);
-    String envKey = toEnvKey(id);
-    removeProviderFromYaml(id);
-    removeFromEnv(envKey);
-    registry.reload();
-  }
-
-  private void updateDefaultProviderLegacy(DefaultProviderDTO request) {
-    String providerId = trimOrNull(request.defaultProvider());
-    if (providerId == null) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, "defaultProvider 不能为空");
-    }
-    getLegacyProviderConfigOrThrow(providerId);
-    properties.setDefaultProvider(providerId);
-    writeDefaultProviderToYaml(providerId);
-    registry.reload();
-  }
-
-  private ProviderRuntimeConfig toRuntimeConfig(ProviderConfig config) {
-    return new ProviderRuntimeConfig(
-        config.getBaseUrl(),
-        config.getApiKey(),
-        config.getModel(),
-        config.getEmbeddingModel(),
-        resolveEmbeddingDimensions(config.getEmbeddingDimensions()),
-        Boolean.TRUE.equals(config.getSupportsEmbedding()) || trimOrNull(config.getEmbeddingModel()) != null,
-        config.getTemperature()
-    );
-  }
-
-  LlmProviderEntity getProviderEntityOrThrow(String id) {
+  private LlmProviderEntity getRowOrThrow(Long id) {
     return providerRepository.findById(id)
         .orElseThrow(() -> new BusinessException(ErrorCode.PROVIDER_NOT_FOUND,
-            "Provider '" + id + "' 不存在"));
-  }
-
-  private LlmGlobalSettingEntity getGlobalSettingOrThrow() {
-    return globalSettingRepository.findById(LlmGlobalSettingEntity.SINGLETON_ID)
-        .orElseThrow(() -> new BusinessException(ErrorCode.PROVIDER_CONFIG_READ_FAILED,
-            "默认 Provider 配置未初始化"));
-  }
-
-  private ProviderRuntimeConfig getProviderRuntimeConfigOrThrow(String id) {
-    LlmProviderEntity provider = getProviderEntityOrThrow(id);
-    return new ProviderRuntimeConfig(
-        provider.getBaseUrl(),
-        decryptApiKey(provider),
-        provider.getModel(),
-        provider.getEmbeddingModel(),
-        resolveEmbeddingDimensions(provider.getEmbeddingDimensions()),
-        provider.isSupportsEmbedding(),
-        provider.getTemperature()
-    );
-  }
-
-  private String decryptApiKey(LlmProviderEntity provider) {
-    return encryptionService.decrypt(provider.getApiKeyNonce(), provider.getApiKeyCiphertext());
+            "接入点不存在，id=" + id));
   }
 
   String maskApiKey(String apiKey) {
-    if (apiKey == null || apiKey.length() <= 6) {
+    if (apiKey == null) {
+      return null;
+    }
+    if (apiKey.length() <= 6) {
       return "***";
     }
     return apiKey.substring(0, 3) + "***" + apiKey.substring(apiKey.length() - 3);
   }
 
-  private String abbreviate(String text) {
-    if (text == null || text.isBlank()) {
-      return "[no body]";
+  // ===== 写 =====
+
+  @Transactional
+  public Long saveConfig(SaveProviderConfigRequest request) {
+    ProviderKind kind = request.kind();
+    ProviderCode provider = request.provider();
+    if (!ModelProviderCatalog.supports(provider, kind)) {
+      throw new BusinessException(ErrorCode.PROVIDER_CONFIG_INVALID,
+          provider + " 不支持" + kind.label() + "类型的模型");
     }
-    String normalized = text.replaceAll("\\s+", " ").trim();
-    if (normalized.length() <= 200) {
-      return normalized;
+    String name = requireNonBlank(request.name(), "name");
+    if (providerRepository.existsByKindAndName(kind, name)) {
+      throw new BusinessException(ErrorCode.PROVIDER_ALREADY_EXISTS,
+          kind.label() + "类型下名称已存在: " + name);
     }
-    return normalized.substring(0, 200) + "...";
+    KindConfig config = resolveConfig(kind, request.config());
+
+    LlmProviderEntity entity = new LlmProviderEntity();
+    entity.setKind(kind);
+    entity.setProvider(provider);
+    entity.setName(name);
+    entity.setBaseUrl(requireNonBlank(request.baseUrl(), "baseUrl"));
+    applyApiKey(entity, request.apiKey(), true);
+    entity.setConfig(configCodec.write(config));
+
+    providerRepository.save(entity);
+    reloadRegistryAfterCommit();
+    log.info("Created provider config: id={}, kind={}, name={}", entity.getId(), kind, name);
+    return entity.getId();
   }
 
-  private List<String> buildConnectivityTestUrls(String baseUrl) {
+  @Transactional
+  public void updateConfig(Long id, UpdateProviderConfigRequest request) {
+    LlmProviderEntity row = getRowOrThrow(id);
+    if (request.name() != null) {
+      String name = requireNonBlank(request.name(), "name");
+      if (!name.equals(row.getName())
+          && providerRepository.existsByKindAndName(row.getKind(), name)) {
+        throw new BusinessException(ErrorCode.PROVIDER_ALREADY_EXISTS,
+            row.getKind().label() + "类型下名称已存在: " + name);
+      }
+      row.setName(name);
+    }
+    if (request.baseUrl() != null) {
+      row.setBaseUrl(requireNonBlank(request.baseUrl(), "baseUrl"));
+    }
+    if (request.config() != null) {
+      row.setConfig(configCodec.write(resolveConfig(row.getKind(), request.config())));
+    }
+    if (request.apiKey() != null) {
+      // 空串 = 清除已保存 key；null = 不动。前端"清除密钥"按钮依赖该语义。
+      applyApiKey(row, request.apiKey(), false);
+    }
+    providerRepository.save(row);
+    reloadRegistryAfterCommit();
+    log.info("Updated provider config: id={}", id);
+  }
+
+  private void applyApiKey(LlmProviderEntity row, String apiKey, boolean rejectBlank) {
+    String trimmed = apiKey == null ? null : apiKey.trim();
+    if (trimmed == null || trimmed.isEmpty()) {
+      if (rejectBlank && ModelProviderCatalog.requiresApiKey(row.getProvider())) {
+        throw new BusinessException(ErrorCode.BAD_REQUEST,
+            row.getProvider() + " 需要填写 API Key");
+      }
+      row.setApiKeyCiphertext(null);
+      row.setApiKeyNonce(null);
+      return;
+    }
+    ApiKeyEncryptionService.EncryptedValue encrypted = encryptionService.encrypt(trimmed);
+    row.setApiKeyCiphertext(encrypted.ciphertext());
+    row.setApiKeyNonce(encrypted.nonce());
+  }
+
+  private KindConfig resolveConfig(ProviderKind kind, Map<String, Object> raw) {
+    if (raw == null || raw.isEmpty()) {
+      throw new BusinessException(ErrorCode.PROVIDER_CONFIG_INVALID,
+          kind.label() + "配置不能为空");
+    }
+    return configCodec.parse(kind, objectMapper.writeValueAsString(raw));
+  }
+
+  private String requireNonBlank(String value, String field) {
+    if (value == null || value.isBlank()) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, field + " 不能为空");
+    }
+    return value.trim();
+  }
+
+  @Transactional
+  public void activate(ActivateRequest request) {
+    LlmActiveBindingEntity pointer = bindingRepository.findByKind(request.kind())
+        .orElseGet(() -> newBinding(request.kind()));
+    if (request.id() == null) {
+      pointer.setBindingId(null);
+    } else {
+      LlmProviderEntity target = getRowOrThrow(request.id());
+      if (target.getKind() != request.kind()) {
+        throw new BusinessException(ErrorCode.PROVIDER_CONFIG_INVALID,
+            "接入点 " + request.id() + " 的类型是" + target.getKind().label()
+                + "，不能启用为" + request.kind().label());
+      }
+      pointer.setBindingId(request.id());
+    }
+    bindingRepository.save(pointer);
+    reloadRegistryAfterCommit();
+    log.info("Active binding updated: kind={}, id={}", request.kind(), request.id());
+  }
+
+  private LlmActiveBindingEntity newBinding(ProviderKind kind) {
+    LlmActiveBindingEntity entity = new LlmActiveBindingEntity();
+    entity.setKind(kind);
+    return entity;
+  }
+
+  /** 删除生效行不阻止：指针在同事务里置空，该类型随即回到"未配置"。 */
+  @Transactional
+  public void deleteConfig(Long id) {
+    LlmProviderEntity row = getRowOrThrow(id);
+    int cleared = bindingRepository.clearByBindingId(id, LocalDateTime.now());
+    providerRepository.delete(row);
+    log.info("Deleted provider config: id={}, kind={}, pointersCleared={}",
+        id, row.getKind(), cleared);
+    reloadRegistryAfterCommit();
+  }
+
+  /**
+   * registry.reload() 必须在事务提交后执行，否则并发请求会在提交前读到旧快照并重建客户端。
+   * 无事务同步（轻量构造/单元调用）时立即刷新。
+   */
+  private void reloadRegistryAfterCommit() {
+    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+      registry.reload();
+      return;
+    }
+    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+      @Override
+      public void afterCommit() {
+        registry.reload();
+      }
+    });
+  }
+
+  // ===== 连通性测试（不进事务、不加锁，HTTP 结果以 ProviderTestResult 返回） =====
+
+  public ProviderTestResult testConfig(Long id) {
+    LlmProviderEntity row = getRowOrThrow(id);
+    KindConfig config = configCodec.parse(row.getKind(), row.getConfig());
+    String apiKey = encryptionService.decrypt(row.getApiKeyNonce(), row.getApiKeyCiphertext());
+    return switch (row.getKind()) {
+      case CHAT -> testChatCompletion(row, (ChatConfig) config, apiKey);
+      case EMBEDDING -> testEmbedding(row, (EmbeddingConfig) config, apiKey);
+      case ASR -> testReachable(row, ((AsrConfig) config).url(), "ASR", config.model());
+      case TTS -> testReachable(row, row.getBaseUrl(), "TTS", config.model());
+    };
+  }
+
+  private ProviderTestResult testChatCompletion(LlmProviderEntity row, ChatConfig config,
+      String apiKey) {
+    RestClient restClient = buildConnectivityClient(apiKey);
+    Map<String, Object> requestBody = buildConnectivityTestRequestBody(config.model());
+    String lastFailureMessage = "Unknown error";
+
+    for (String targetUrl : buildChatTestUrls(row.getBaseUrl())) {
+      try {
+        restClient.post()
+            .uri(URI.create(targetUrl))
+            .body(requestBody)
+            .retrieve()
+            .toEntity(String.class);
+        log.info("Provider connectivity test succeeded: id={}, baseUrl={}, targetUrl={}, model={}",
+            row.getId(), row.getBaseUrl(), targetUrl, config.model());
+        return success("连接成功", config.model());
+      } catch (RestClientResponseException e) {
+        lastFailureMessage = String.format("HTTP %s on %s, body=%s",
+            e.getStatusCode().value(), targetUrl, abbreviate(e.getResponseBodyAsString()));
+        log.warn("Provider connectivity test failed with response: id={}, baseUrl={}, targetUrl={},"
+                + " model={}, status={}, body={}",
+            row.getId(), row.getBaseUrl(), targetUrl, config.model(), e.getStatusCode().value(),
+            lastFailureMessage, e);
+      } catch (Exception e) {
+        lastFailureMessage = String.format("%s on %s: %s",
+            e.getClass().getSimpleName(), targetUrl, e.getMessage());
+        log.warn("Provider connectivity test failed: id={}, baseUrl={}, targetUrl={}, model={},"
+                + " error={}",
+            row.getId(), row.getBaseUrl(), targetUrl, config.model(), e.getMessage(), e);
+      }
+    }
+    return failure("连接失败: " + lastFailureMessage, config.model());
+  }
+
+  private ProviderTestResult testEmbedding(LlmProviderEntity row, EmbeddingConfig config,
+      String apiKey) {
+    RestClient restClient = buildConnectivityClient(apiKey);
+    Map<String, Object> requestBody = Map.of("model", config.model(), "input", "ping");
+    String lastFailureMessage = "Unknown error";
+
+    for (String targetUrl : buildEmbeddingTestUrls(row.getBaseUrl())) {
+      try {
+        String response = restClient.post()
+            .uri(URI.create(targetUrl))
+            .body(requestBody)
+            .retrieve()
+            .body(String.class);
+        int returnedDimensions = firstEmbeddingLength(objectMapper.readTree(response));
+        if (returnedDimensions != config.dimensions()) {
+          return failure("返回维度 " + returnedDimensions + " 与配置 " + config.dimensions()
+              + " 不一致", config.model());
+        }
+        log.info("Embedding connectivity test succeeded: id={}, targetUrl={}, model={}",
+            row.getId(), targetUrl, config.model());
+        return success("连接成功，返回维度 " + returnedDimensions, config.model());
+      } catch (RestClientResponseException e) {
+        lastFailureMessage = String.format("HTTP %s on %s, body=%s",
+            e.getStatusCode().value(), targetUrl, abbreviate(e.getResponseBodyAsString()));
+        log.warn("Embedding connectivity test failed with response: id={}, targetUrl={}, model={},"
+                + " status={}, body={}",
+            row.getId(), targetUrl, config.model(), e.getStatusCode().value(), lastFailureMessage, e);
+      } catch (Exception e) {
+        lastFailureMessage = String.format("%s on %s: %s",
+            e.getClass().getSimpleName(), targetUrl, e.getMessage());
+        log.warn("Embedding connectivity test failed: id={}, targetUrl={}, model={}, error={}",
+            row.getId(), targetUrl, config.model(), e.getMessage(), e);
+      }
+    }
+    return failure("连接失败: " + lastFailureMessage, config.model());
+  }
+
+  /** ASR/TTS 只做 TCP 可达性探测：握手需要完整 WS 客户端，且会真的占用一次会话配额。 */
+  private ProviderTestResult testReachable(LlmProviderEntity row, String probeUrl, String label,
+      String model) {
+    if (probeUrl == null || probeUrl.isBlank()) {
+      return failure(label + " 服务地址为空，无法探测", model);
+    }
+    try {
+      URI uri = URI.create(probeUrl);
+      String host = uri.getHost();
+      if (host == null) {
+        return failure(label + " 服务地址缺少主机名: " + probeUrl, model);
+      }
+      int port = uri.getPort() > 0 ? uri.getPort() : defaultPort(uri.getScheme());
+      try (Socket socket = new Socket()) {
+        socket.connect(new InetSocketAddress(host, port), SOCKET_PROBE_TIMEOUT_MS);
+      }
+      return success(label + " 服务网络端口可达: " + host + "；尚未验证 API Key、模型权限及实际识别/合成能力",
+          model);
+    } catch (Exception e) {
+      log.warn("{} connectivity probe failed: id={}, url={}, error={}",
+          label, row.getId(), probeUrl, e.getMessage(), e);
+      return failure(label + " 连接失败: " + e.getMessage(), model);
+    }
+  }
+
+  private int defaultPort(String scheme) {
+    if (scheme == null) {
+      return 443;
+    }
+    return switch (scheme.toLowerCase()) {
+      case "wss", "https" -> 443;
+      case "ws", "http" -> 80;
+      default -> 443;
+    };
+  }
+
+  private RestClient buildConnectivityClient(String apiKey) {
+    HttpClientSettings settings = HttpClientSettings.defaults()
+        .withConnectTimeout(CONNECTIVITY_CONNECT_TIMEOUT)
+        .withReadTimeout(CONNECTIVITY_READ_TIMEOUT)
+        .withInetAddressFilter(
+            InetAddressFilter.externalAddresses()
+                .or(InetAddressFilter.adapt(InetAddress::isLoopbackAddress))
+                .or("198.18.0.0/15"));
+
+    return RestClient.builder()
+        .defaultHeader("Authorization", "Bearer " + apiKey)
+        .requestFactory(ClientHttpRequestFactoryBuilder.jdk().build(settings))
+        .build();
+  }
+
+  /** 对话端点候选：base-url 已带版本段时不再补 /v1，否则两种拼法都试一次。 */
+  private List<String> buildChatTestUrls(String baseUrl) {
+    return candidateUrls(baseUrl, "chat/completions");
+  }
+
+  private List<String> buildEmbeddingTestUrls(String baseUrl) {
+    return candidateUrls(baseUrl, "embeddings");
+  }
+
+  private List<String> candidateUrls(String baseUrl, String endpoint) {
     String normalizedBaseUrl = ApiPathResolver.stripTrailingSlashes(baseUrl);
     LinkedHashSet<String> candidateUrls = new LinkedHashSet<>();
 
-    candidateUrls.add(normalizedBaseUrl + "/chat/completions");
+    candidateUrls.add(normalizedBaseUrl + "/" + endpoint);
     if (!ApiPathResolver.baseUrlContainsVersion(normalizedBaseUrl)) {
-      candidateUrls.add(normalizedBaseUrl + "/v1/chat/completions");
+      candidateUrls.add(normalizedBaseUrl + "/v1/" + endpoint);
     }
 
     return List.copyOf(candidateUrls);
@@ -739,436 +467,27 @@ public class LlmProviderConfigService {
     return requestBody;
   }
 
-  private String trimOrNull(String value) {
-    if (value == null) {
-      return null;
-    }
-    String normalized = value.trim();
-    return normalized.isEmpty() ? null : normalized;
+  private int firstEmbeddingLength(JsonNode node) {
+    JsonNode embedding = node.path("data").path(0).path("embedding");
+    return embedding.isArray() ? embedding.size() : -1;
   }
 
-  private String requireNonBlank(String value, String fieldName) {
-    String normalized = trimOrNull(value);
-    if (normalized == null) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, fieldName + " 不能为空");
+  private String abbreviate(String text) {
+    if (text == null || text.isBlank()) {
+      return "[no body]";
     }
-    return normalized;
+    String normalized = text.replaceAll("\\s+", " ").trim();
+    if (normalized.length() <= 200) {
+      return normalized;
+    }
+    return normalized.substring(0, 200) + "...";
   }
 
-  private void validateEmbeddingConfig(
-      boolean supportsEmbedding,
-      String embeddingModel,
-      Integer embeddingDimensions) {
-    String normalizedModel = trimOrNull(embeddingModel);
-    if (!supportsEmbedding) {
-      return;
-    }
-    if (normalizedModel == null) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST,
-          "支持 Embedding 的 Provider 必须填写 embeddingModel");
-    }
-    // 模型名和自定义别名不能证明能力；实际支持情况由 Embedding 接口确认。
-    if (embeddingDimensions == null || embeddingDimensions <= 0) {
-      throw new BusinessException(ErrorCode.BAD_REQUEST, "向量维度必须为正整数");
-    }
+  private ProviderTestResult success(String message, String model) {
+    return ProviderTestResult.builder().success(true).message(message).model(model).build();
   }
 
-  private Integer resolveEmbeddingDimensions(Integer configuredDimensions) {
-    if (configuredDimensions != null && configuredDimensions > 0) {
-      return configuredDimensions;
-    }
-    return properties.getEmbeddingDimensions();
-  }
-
-  private String toEnvKey(String providerId) {
-    return "PROVIDER_" + providerId.toUpperCase().replace("-", "_") + "_API_KEY";
-  }
-
-  // ===== Provider test logic (called under read lock) =====
-
-  private ProviderTestResult doTestProvider(ProviderRuntimeConfig config, String id) {
-    try {
-      HttpClientSettings settings = HttpClientSettings.defaults()
-          .withConnectTimeout(Duration.ofSeconds(5))
-          .withReadTimeout(Duration.ofSeconds(10))
-          .withInetAddressFilter(
-              InetAddressFilter.externalAddresses()
-                  .or(InetAddressFilter.adapt(InetAddress::isLoopbackAddress))
-                  .or("198.18.0.0/15"));
-
-      RestClient restClient = RestClient.builder()
-          .defaultHeader("Authorization", "Bearer " + config.apiKey())
-          .requestFactory(ClientHttpRequestFactoryBuilder.jdk().build(settings))
-          .build();
-
-      Map<String, Object> requestBody = buildConnectivityTestRequestBody(config.model());
-
-      List<String> candidateUrls = buildConnectivityTestUrls(config.baseUrl());
-      String lastFailureMessage = "Unknown error";
-
-      for (String targetUrl : candidateUrls) {
-        try {
-          restClient.post()
-              .uri(URI.create(targetUrl))
-              .body(requestBody)
-              .retrieve()
-              .toEntity(String.class);
-          log.info("Provider connectivity test succeeded: providerId={}, baseUrl={}, targetUrl={}, model={}",
-              id, config.baseUrl(), targetUrl, config.model());
-          return ProviderTestResult.builder()
-              .success(true)
-              .message("连接成功")
-              .model(config.model())
-              .build();
-        } catch (RestClientResponseException e) {
-          String responseBody = abbreviate(e.getResponseBodyAsString());
-          lastFailureMessage = String.format(
-              "HTTP %s on %s, body=%s",
-              e.getStatusCode().value(),
-              targetUrl,
-              responseBody
-          );
-          log.warn(
-              "Provider connectivity test failed with response: providerId={}, baseUrl={}, targetUrl={}, model={}, status={}, body={}",
-              id,
-              config.baseUrl(),
-              targetUrl,
-              config.model(),
-              e.getStatusCode().value(),
-              responseBody,
-              e
-          );
-        } catch (Exception e) {
-          lastFailureMessage = String.format(
-              "%s on %s: %s",
-              e.getClass().getSimpleName(),
-              targetUrl,
-              e.getMessage()
-          );
-          log.warn(
-              "Provider connectivity test failed: providerId={}, baseUrl={}, targetUrl={}, model={}, error={}",
-              id,
-              config.baseUrl(),
-              targetUrl,
-              config.model(),
-              e.getMessage(),
-              e
-          );
-        }
-      }
-      return ProviderTestResult.builder()
-          .success(false)
-          .message("连接失败: " + lastFailureMessage)
-          .model(config.model())
-          .build();
-    } catch (Exception e) {
-      log.warn("Provider connectivity test setup failed: providerId={}, baseUrl={}, model={}, error={}",
-          id, config.baseUrl(), config.model(), e.getMessage(), e);
-      return ProviderTestResult.builder()
-          .success(false)
-          .message("连接失败: " + e.getMessage())
-          .model(config.model())
-          .build();
-    }
-  }
-
-  // ===== YAML text editing (preserves comments & formatting) =====
-
-  private void writeProviderToYaml(String id, ProviderConfig config, String envKey) {
-    mutateYamlText(ErrorCode.PROVIDER_CONFIG_WRITE_FAILED, "写入 YAML 配置失败", editor -> {
-      LinkedHashMap<String, Object> values = new LinkedHashMap<>();
-      values.put("base-url", config.getBaseUrl());
-      values.put("api-key", "${" + envKey + "}");
-      values.put("model", config.getModel());
-      if (config.getEmbeddingModel() != null) {
-        values.put("embedding-model", config.getEmbeddingModel());
-      }
-      if (config.getEmbeddingDimensions() != null) {
-        values.put("embedding-dimensions", config.getEmbeddingDimensions());
-      }
-      if (config.getTemperature() != null) {
-        values.put("temperature", config.getTemperature());
-      }
-      editor.setBlock(new String[]{"app", "ai", "providers"}, id, values);
-    });
-  }
-
-  private void removeProviderFromYaml(String id) {
-    mutateYamlText(ErrorCode.PROVIDER_CONFIG_WRITE_FAILED, "删除 YAML 配置失败", editor -> {
-      editor.removeSection(new String[]{"app", "ai", "providers"}, id);
-    });
-  }
-
-  private void writeDefaultProviderToYaml(String defaultProvider) {
-    mutateYamlText(ErrorCode.PROVIDER_CONFIG_WRITE_FAILED, "写入默认 Provider 配置失败", editor -> {
-      editor.setScalar(new String[]{"app", "ai", "default-provider"}, defaultProvider);
-      editor.removeSection(new String[]{"app", "ai"}, "module-defaults");
-    });
-  }
-
-  private void writeAsrConfigToYaml(VoiceInterviewProperties.AsrConfig asr) {
-    mutateYamlText(ErrorCode.VOICE_CONFIG_WRITE_FAILED, "写入 ASR 配置失败", editor -> {
-      LinkedHashMap<String, Object> values = new LinkedHashMap<>();
-      values.put("url", asr.getUrl());
-      values.put("model", asr.getModel());
-      values.put("api-key", "${AI_BAILIAN_API_KEY}");
-      values.put("language", asr.getLanguage());
-      values.put("format", asr.getFormat());
-      values.put("sample-rate", asr.getSampleRate());
-      values.put("enable-turn-detection", asr.isEnableTurnDetection());
-      values.put("turn-detection-type", asr.getTurnDetectionType());
-      values.put("turn-detection-threshold", asr.getTurnDetectionThreshold());
-      values.put("turn-detection-silence-duration-ms", asr.getTurnDetectionSilenceDurationMs());
-      editor.setBlock(new String[]{"app", "voice-interview", "qwen"}, "asr", values);
-    });
-  }
-
-  private void writeTtsConfigToYaml(VoiceInterviewProperties.QwenTtsConfig tts) {
-    mutateYamlText(ErrorCode.VOICE_CONFIG_WRITE_FAILED, "写入 TTS 配置失败", editor -> {
-      LinkedHashMap<String, Object> values = new LinkedHashMap<>();
-      values.put("model", tts.getModel());
-      values.put("api-key", "${AI_BAILIAN_API_KEY}");
-      values.put("voice", tts.getVoice());
-      values.put("format", tts.getFormat());
-      values.put("sample-rate", tts.getSampleRate());
-      values.put("mode", tts.getMode());
-      values.put("language-type", tts.getLanguageType());
-      values.put("speech-rate", tts.getSpeechRate());
-      values.put("volume", tts.getVolume());
-      editor.setBlock(new String[]{"app", "voice-interview", "qwen"}, "tts", values);
-    });
-  }
-
-  private void mutateYamlText(ErrorCode errorCode, String errorMessage, Consumer<YamlTextEditor> mutator) {
-    if (yamlPath == null || yamlPath.isBlank()) {
-      log.warn("YAML path not configured, skip writing");
-      return;
-    }
-    try {
-      Path path = Path.of(yamlPath);
-      List<String> lines;
-      if (Files.exists(path)) {
-        lines = new ArrayList<>(Files.readAllLines(path, StandardCharsets.UTF_8));
-      } else {
-        lines = new ArrayList<>();
-      }
-
-      YamlTextEditor editor = new YamlTextEditor(lines);
-      mutator.accept(editor);
-
-      String content = String.join("\n", editor.getLines());
-      if (!content.endsWith("\n")) {
-        content += "\n";
-      }
-      Files.writeString(path, content, StandardCharsets.UTF_8);
-    } catch (IOException e) {
-      throw new BusinessException(errorCode, errorMessage + ": " + e.getMessage());
-    }
-  }
-
-  // ===== .env file operations =====
-
-  private void writeEnvValue(String key, String value) {
-    if (envPath == null || envPath.isBlank()) return;
-    try {
-      Path path = Path.of(envPath);
-      if (!Files.exists(path)) {
-        Files.writeString(path, key + "=" + value + "\n", StandardCharsets.UTF_8,
-            StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        return;
-      }
-      String content = Files.readString(path, StandardCharsets.UTF_8);
-      if (content.contains(key + "=")) {
-        content = content.replaceAll("(?m)^" + Pattern.quote(key) + "=.*",
-            Matcher.quoteReplacement(key + "=" + value));
-      } else {
-        if (!content.endsWith("\n")) {
-          content += "\n";
-        }
-        content += key + "=" + value + "\n";
-      }
-      Files.writeString(path, content, StandardCharsets.UTF_8);
-    } catch (IOException e) {
-      log.warn("写入 .env 失败: {}", e.getMessage());
-    }
-  }
-
-  private void updateEnvValue(String key, String value) {
-    writeEnvValue(key, value);
-  }
-
-  private void removeFromEnv(String key) {
-    if (envPath == null || envPath.isBlank()) return;
-    try {
-      Path path = Path.of(envPath);
-      if (!Files.exists(path)) return;
-      String content = Files.readString(path, StandardCharsets.UTF_8);
-      content = content.replaceAll("(?m)^" + Pattern.quote(key) + "=.*\\R?", "");
-      Files.writeString(path, content, StandardCharsets.UTF_8);
-    } catch (IOException e) {
-      log.warn("删除 .env 条目失败: {}", e.getMessage());
-    }
-  }
-
-  // ===== YamlTextEditor: text-based YAML editing that preserves comments & formatting =====
-
-  static class YamlTextEditor {
-    private final List<String> lines;
-
-    YamlTextEditor(List<String> lines) {
-      this.lines = new ArrayList<>(lines);
-    }
-
-    List<String> getLines() {
-      return lines;
-    }
-
-    void setScalar(String[] path, String value) {
-      int searchFrom = path.length > 1
-          ? ensureParents(Arrays.copyOf(path, path.length - 1))
-          : 0;
-      int indent = (path.length - 1) * 2;
-      String key = path[path.length - 1];
-      String newLine = " ".repeat(indent) + key + ": " + value;
-
-      int found = findKey(key, indent, searchFrom);
-      if (found >= 0) {
-        lines.set(found, newLine);
-      } else {
-        int parentIndent = indent >= 2 ? indent - 2 : -1;
-        int insertPos = findSectionEnd(searchFrom, parentIndent);
-        lines.add(insertPos, newLine);
-      }
-    }
-
-    void setBlock(String[] parentPath, String blockKey, LinkedHashMap<String, Object> values) {
-      int parentSearchFrom = ensureParents(parentPath);
-      int blockIndent = parentPath.length * 2;
-      int valueIndent = blockIndent + 2;
-
-      int blockLine = findKey(blockKey, blockIndent, parentSearchFrom);
-      if (blockLine < 0) {
-        int parentEnd = parentPath.length >= 1 ? blockIndent - 2 : -1;
-        int insertPos = findSectionEnd(parentSearchFrom, parentEnd);
-        lines.add(insertPos, " ".repeat(blockIndent) + blockKey + ":");
-        blockLine = insertPos;
-      }
-
-      int blockEnd = findSectionEnd(blockLine + 1, blockIndent);
-
-      for (Map.Entry<String, Object> entry : values.entrySet()) {
-        String valueLine = " ".repeat(valueIndent) + entry.getKey() + ": " + formatValue(entry.getValue());
-        int existing = findKeyInRange(entry.getKey(), valueIndent, blockLine + 1, blockEnd);
-        if (existing >= 0) {
-          lines.set(existing, valueLine);
-        } else {
-          lines.add(blockEnd, valueLine);
-          blockEnd++;
-        }
-      }
-    }
-
-    void removeSection(String[] parentPath, String sectionKey) {
-      int parentSearchFrom = navigateTo(parentPath);
-      if (parentSearchFrom < 0) return;
-
-      int sectionIndent = parentPath.length * 2;
-      int sectionLine = findKey(sectionKey, sectionIndent, parentSearchFrom);
-      if (sectionLine < 0) return;
-
-      int endLine = sectionLine + 1;
-      while (endLine < lines.size()) {
-        String line = lines.get(endLine);
-        if (line.isBlank()) { endLine++; continue; }
-        if (indentOf(line) <= sectionIndent) break;
-        endLine++;
-      }
-
-      for (int i = endLine - 1; i >= sectionLine; i--) {
-        lines.remove(i);
-      }
-    }
-
-    private int ensureParents(String[] path) {
-      int searchFrom = 0;
-      for (int i = 0; i < path.length; i++) {
-        int indent = i * 2;
-        int found = findKey(path[i], indent, searchFrom);
-        if (found < 0) {
-          int parentIndent = i > 0 ? indent - 2 : -1;
-          int insertPos = findSectionEnd(searchFrom, parentIndent);
-          lines.add(insertPos, " ".repeat(indent) + path[i] + ":");
-          searchFrom = insertPos + 1;
-        } else {
-          searchFrom = found + 1;
-        }
-      }
-      return searchFrom;
-    }
-
-    private int navigateTo(String[] path) {
-      int searchFrom = 0;
-      for (int i = 0; i < path.length; i++) {
-        int indent = i * 2;
-        int found = findKey(path[i], indent, searchFrom);
-        if (found < 0) return -1;
-        searchFrom = found + 1;
-      }
-      return searchFrom;
-    }
-
-    private int findKey(String key, int indent, int searchFrom) {
-      String prefix = " ".repeat(indent) + key + ":";
-      for (int i = searchFrom; i < lines.size(); i++) {
-        String line = lines.get(i);
-        if (line.isBlank() || line.trim().startsWith("#")) continue;
-        if (line.startsWith(prefix)) return i;
-        if (indentOf(line) < indent) break;
-      }
-      return -1;
-    }
-
-    private int findKeyInRange(String key, int indent, int start, int end) {
-      String prefix = " ".repeat(indent) + key + ":";
-      for (int i = start; i < end && i < lines.size(); i++) {
-        String line = lines.get(i);
-        if (line.isBlank() || line.trim().startsWith("#")) continue;
-        if (line.startsWith(prefix)) return i;
-        if (indentOf(line) < indent) break;
-      }
-      return -1;
-    }
-
-    private int findSectionEnd(int searchFrom, int parentIndent) {
-      for (int i = searchFrom; i < lines.size(); i++) {
-        String line = lines.get(i);
-        if (line.isBlank() || line.trim().startsWith("#")) continue;
-        if (indentOf(line) <= parentIndent) return i;
-      }
-      return lines.size();
-    }
-
-    private int indentOf(String line) {
-      int count = 0;
-      while (count < line.length() && line.charAt(count) == ' ') count++;
-      return count;
-    }
-
-    private String formatValue(Object value) {
-      if (value instanceof Boolean b) return b.toString();
-      if (value instanceof Number n) return n.toString();
-      return value.toString();
-    }
-  }
-
-  private record ProviderRuntimeConfig(
-      String baseUrl,
-      String apiKey,
-      String model,
-      String embeddingModel,
-      Integer embeddingDimensions,
-      boolean supportsEmbedding,
-      Double temperature
-  ) {
+  private ProviderTestResult failure(String message, String model) {
+    return ProviderTestResult.builder().success(false).message(message).model(model).build();
   }
 }

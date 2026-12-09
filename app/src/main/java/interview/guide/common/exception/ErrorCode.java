@@ -74,16 +74,13 @@ public enum ErrorCode {
 
     // ========== Provider管理模块错误 11xxx ==========
     PROVIDER_NOT_FOUND(11001, "LLM Provider 不存在"),
-    PROVIDER_ALREADY_EXISTS(11002, "LLM Provider 已存在"),
+    PROVIDER_ALREADY_EXISTS(11002, "同一类型下名称已存在"),
     PROVIDER_CONFIG_INVALID(11003, "模型参数与类型不匹配"),
     PROVIDER_CONFIG_READ_FAILED(11004, "读取 Provider 配置失败"),
     PROVIDER_CONFIG_WRITE_FAILED(11005, "写入 Provider 配置失败"),
     PROVIDER_TEST_FAILED(11006, "Provider 连通性测试失败"),
-    PROVIDER_DEFAULT_CANNOT_DELETE(11007, "默认 Provider 不可删除"),
     MODULE_NOT_FOUND(11008, "模块不存在"),
-    VOICE_CONFIG_READ_FAILED(11009, "读取语音服务配置失败"),
-    VOICE_CONFIG_WRITE_FAILED(11010, "写入语音服务配置失败"),
-    VOICE_CONFIG_TEST_FAILED(11011, "语音服务连通性测试失败");
+    PROVIDER_ENCRYPTION_KEY_MISSING(11012, "APP_AI_CONFIG_ENCRYPTION_KEY 未配置");
 
     private final Integer code;
     private final String message;

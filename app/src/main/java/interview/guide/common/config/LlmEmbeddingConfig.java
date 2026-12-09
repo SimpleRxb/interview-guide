@@ -19,12 +19,12 @@ public class LlmEmbeddingConfig {
     return new EmbeddingModel() {
       @Override
       public EmbeddingResponse call(EmbeddingRequest request) {
-        return registry.getDefaultEmbeddingModel().call(request);
+        return registry.getEmbeddingModel().call(request);
       }
 
       @Override
       public float[] embed(Document document) {
-        return registry.getDefaultEmbeddingModel().embed(document);
+        return registry.getEmbeddingModel().embed(document);
       }
     };
   }

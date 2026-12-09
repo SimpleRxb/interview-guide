@@ -5,31 +5,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Map;
 
 @Data
 @Component
 @ConfigurationProperties(prefix = "app.ai")
 public class LlmProviderProperties {
-    private String defaultProvider = "dashscope";
-    private String defaultEmbeddingProvider;
-    private Integer embeddingDimensions = 1024;
-    private Map<String, ProviderConfig> providers;
     private AdvisorConfig advisors = new AdvisorConfig();
-    private String configYamlPath;
-    private String configEnvPath;
     private SecurityConfig security = new SecurityConfig();
-
-    @Data
-    public static class ProviderConfig {
-        private String baseUrl;
-        private String apiKey;
-        private String model;
-        private String embeddingModel;
-        private Integer embeddingDimensions;
-        private Boolean supportsEmbedding;
-        private Double temperature;
-    }
 
     @Data
     public static class SecurityConfig {
