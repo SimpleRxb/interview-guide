@@ -122,9 +122,6 @@ public class LlmProviderRegistry {
     }
 
     public Optional<ResolvedConfig> findActive(ProviderKind kind) {
-        if (providerRepository == null || bindingRepository == null || encryptionService == null) {
-            return Optional.empty();
-        }
         LlmActiveBindingEntity pointer = bindingRepository.findByKind(kind).orElse(null);
         Long bindingId = pointer == null ? null : pointer.getBindingId();
         if (bindingId == null) {
@@ -235,42 +232,6 @@ public class LlmProviderRegistry {
      */
     private String clientKey(ProviderKind kind, ResolvedConfig config) {
         return kind.name() + ":" + config.id() + "@" + config.updatedAt();
-    }
-
-    /** @deprecated 用无参重载，激活指针决定用哪个接入点。 */
-    @Deprecated(forRemoval = true)
-    public ChatClient getChatClient(String ignored) {
-        return getChatClient();
-    }
-
-    @Deprecated(forRemoval = true)
-    public ChatClient getDefaultChatClient() {
-        return getChatClient();
-    }
-
-    @Deprecated(forRemoval = true)
-    public ChatClient getChatClientOrDefault(String ignored) {
-        return getChatClient();
-    }
-
-    @Deprecated(forRemoval = true)
-    public ChatClient getPlainChatClient(String ignored) {
-        return getPlainChatClient();
-    }
-
-    @Deprecated(forRemoval = true)
-    public ChatClient getVoiceChatClient(String ignored) {
-        return getVoiceChatClient();
-    }
-
-    @Deprecated(forRemoval = true)
-    public EmbeddingModel getEmbeddingModel(String ignored) {
-        return getEmbeddingModel();
-    }
-
-    @Deprecated(forRemoval = true)
-    public EmbeddingModel getDefaultEmbeddingModel() {
-        return getEmbeddingModel();
     }
 
     private ChatClient createChatClient(ResolvedConfig config) {
