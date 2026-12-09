@@ -8,6 +8,8 @@ import interview.guide.modules.interviewschedule.model.ParseRequest;
 import interview.guide.modules.interviewschedule.model.ParseResponse;
 import interview.guide.modules.interviewschedule.service.InterviewParseService;
 import interview.guide.modules.interviewschedule.service.InterviewScheduleService;
+import interview.guide.modules.llmprovider.model.ProviderKind;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +40,7 @@ public class InterviewScheduleController {
 
     private final InterviewScheduleService scheduleService;
     private final InterviewParseService parseService;
+    private final AiAvailabilityGuard aiAvailabilityGuard;
 
     /**
      * 解析面试邀约文本
@@ -47,6 +50,7 @@ public class InterviewScheduleController {
      */
     @PostMapping("/parse")
     public Result<ParseResponse> parse(@Valid @RequestBody ParseRequest request) {
+        aiAvailabilityGuard.require(ProviderKind.CHAT);
         log.info("接收到解析请求，来源: {}", request.getSource());
         ParseResponse response = parseService.parse(request.getRawText(), request.getSource());
         return Result.success(response);

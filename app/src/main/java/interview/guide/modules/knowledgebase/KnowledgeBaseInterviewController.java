@@ -15,6 +15,8 @@ import interview.guide.modules.knowledgebase.model.UpdateKnowledgeBaseQuestionSt
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseQuestionRepository.CategoryCount;
 import interview.guide.modules.knowledgebase.service.KnowledgeBaseInterviewService;
 import interview.guide.modules.knowledgebase.service.KnowledgeBaseQuestionService;
+import interview.guide.modules.llmprovider.model.ProviderKind;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -38,6 +40,7 @@ public class KnowledgeBaseInterviewController {
 
   private final KnowledgeBaseQuestionService questionService;
   private final KnowledgeBaseInterviewService interviewService;
+  private final AiAvailabilityGuard aiAvailabilityGuard;
 
   @GetMapping("/api/knowledgebase/{id}/questions")
   public Result<List<KnowledgeBaseQuestionDTO>> listQuestions(
@@ -60,6 +63,7 @@ public class KnowledgeBaseInterviewController {
   public Result<QuestionGenStatusResponse> generateQuestions(
       @PathVariable Long id,
       @Valid @RequestBody GenerateKnowledgeBaseQuestionsRequest request) {
+    aiAvailabilityGuard.require(ProviderKind.CHAT);
     return Result.success(questionService.submitGenerationTask(id, request));
   }
 

@@ -12,6 +12,7 @@ import interview.guide.modules.knowledgebase.KnowledgeBaseController;
 import interview.guide.modules.knowledgebase.listener.VectorizeStreamProducer;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -238,9 +239,10 @@ class KnowledgeBaseUploadConcurrencyTest {
       return null;
     }).when(validationService).validateFile(any(), anyLong(), eq("知识库"));
     stubDuplicateUpload();
+    // 守卫与本用例无关（这里验的是上传并发限流），mock 成放行，保持原有断言路径不变
     MockMvc api = MockMvcBuilders.standaloneSetup(new KnowledgeBaseController(service,
             mock(KnowledgeBaseQueryService.class), mock(KnowledgeBaseListService.class),
-            mock(KnowledgeBaseDeleteService.class)))
+            mock(KnowledgeBaseDeleteService.class), mock(AiAvailabilityGuard.class)))
         .setControllerAdvice(new GlobalExceptionHandler()).build();
     ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(1));

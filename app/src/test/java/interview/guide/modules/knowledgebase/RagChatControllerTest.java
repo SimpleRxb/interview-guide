@@ -2,6 +2,7 @@ package interview.guide.modules.knowledgebase;
 
 import interview.guide.modules.knowledgebase.model.RagChatDTO.SendMessageRequest;
 import interview.guide.modules.knowledgebase.service.RagChatSessionService;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,6 +25,10 @@ class RagChatControllerTest {
 
   @Mock
   private RagChatSessionService sessionService;
+
+  /** 守卫 mock 成放行：本用例验 SSE 中断时的占位收尾。 */
+  @Mock
+  private AiAvailabilityGuard aiAvailabilityGuard;
 
   @InjectMocks
   private RagChatController controller;

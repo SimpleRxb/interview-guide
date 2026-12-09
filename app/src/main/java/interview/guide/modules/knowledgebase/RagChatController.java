@@ -9,6 +9,8 @@ import interview.guide.modules.knowledgebase.model.RagChatDTO.SessionListItemDTO
 import interview.guide.modules.knowledgebase.model.RagChatDTO.UpdateKnowledgeBasesRequest;
 import interview.guide.modules.knowledgebase.model.RagChatDTO.UpdateTitleRequest;
 import interview.guide.modules.knowledgebase.service.RagChatSessionService;
+import interview.guide.modules.llmprovider.model.ProviderKind;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -36,12 +38,14 @@ import java.util.List;
 public class RagChatController {
 
     private final RagChatSessionService sessionService;
+    private final AiAvailabilityGuard aiAvailabilityGuard;
 
     /**
      * 创建新会话
      */
     @PostMapping("/api/rag-chat/sessions")
     public Result<SessionDTO> createSession(@Valid @RequestBody CreateSessionRequest request) {
+        aiAvailabilityGuard.require(ProviderKind.CHAT, ProviderKind.EMBEDDING);
         return Result.success(sessionService.createSession(request));
     }
 
@@ -116,6 +120,10 @@ public class RagChatController {
     public Flux<ServerSentEvent<String>> sendMessageStream(
             @PathVariable Long sessionId,
             @Valid @RequestBody SendMessageRequest request) {
+
+        // 守卫必须先于准备消息：异常在返回 Flux 之前抛出，客户端收到普通 JSON 的 7006，
+        // 而不是留下一条永远不会完成的 AI 消息占位
+        aiAvailabilityGuard.require(ProviderKind.CHAT, ProviderKind.EMBEDDING);
 
         log.info("收到 RAG 聊天流式请求: sessionId={}, questionLength={}, 线程: {} (虚拟线程: {})",
             sessionId, request.question().length(), Thread.currentThread(), Thread.currentThread().isVirtual());

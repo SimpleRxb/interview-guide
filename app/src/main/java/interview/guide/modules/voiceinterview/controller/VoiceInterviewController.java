@@ -4,6 +4,8 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.common.result.Result;
+import interview.guide.modules.llmprovider.model.ProviderKind;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import interview.guide.modules.voiceinterview.dto.CreateSessionRequest;
 import interview.guide.modules.voiceinterview.dto.SessionMetaDTO;
 import interview.guide.modules.voiceinterview.dto.SessionResponseDTO;
@@ -50,12 +52,16 @@ public class VoiceInterviewController {
     private final VoiceInterviewService voiceInterviewService;
     private final VoiceInterviewEvaluationService evaluationService;
     private final VoiceEvaluateStreamProducer voiceEvaluateStreamProducer;
+    private final AiAvailabilityGuard aiAvailabilityGuard;
 
     /**
      * Create a new voice interview session
      */
     @PostMapping("/sessions")
     public Result<SessionResponseDTO> createSession(@Valid @RequestBody CreateSessionRequest request) {
+        // 三类模型都必须在建会话的 HTTP 请求上校验：ASR/TTS 缺配置若只在 WS 里暴露，
+        // 用户看到的是握手成功后录音即断连，无法归因
+        aiAvailabilityGuard.require(ProviderKind.CHAT, ProviderKind.ASR, ProviderKind.TTS);
         log.info("Creating voice interview session for role: {}", request.getRoleType());
         SessionResponseDTO session = voiceInterviewService.createSession(request);
         return Result.success(session);
@@ -186,6 +192,7 @@ public class VoiceInterviewController {
      */
     @PostMapping("/sessions/{sessionId}/evaluation")
     public Result<VoiceEvaluationStatusDTO> generateEvaluation(@PathVariable Long sessionId) {
+        aiAvailabilityGuard.require(ProviderKind.CHAT);
         log.info("Triggering async evaluation for session: {}", sessionId);
 
         VoiceInterviewSessionEntity session = voiceInterviewService.getSession(sessionId);

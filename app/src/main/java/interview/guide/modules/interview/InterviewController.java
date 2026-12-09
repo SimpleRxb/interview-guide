@@ -12,6 +12,8 @@ import interview.guide.modules.interview.model.SubmitAnswerResponse;
 import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.interview.service.InterviewPersistenceService;
 import interview.guide.modules.interview.service.InterviewSessionService;
+import interview.guide.modules.llmprovider.model.ProviderKind;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +46,7 @@ public class InterviewController {
     private final InterviewSessionService sessionService;
     private final InterviewHistoryService historyService;
     private final InterviewPersistenceService persistenceService;
+    private final AiAvailabilityGuard aiAvailabilityGuard;
     
     /**
      * 列出所有面试会话（用于面试记录页）
@@ -63,6 +66,7 @@ public class InterviewController {
     @RateLimit(dimension = RateLimit.Dimension.GLOBAL, count = 5)
     @RateLimit(dimension = RateLimit.Dimension.IP, count = 5)
     public Result<InterviewSessionDTO> createSession(@RequestBody CreateInterviewRequest request) {
+        aiAvailabilityGuard.require(ProviderKind.CHAT);
         log.info("创建面试会话，题目数量: {}", request.questionCount());
         InterviewSessionDTO session = sessionService.createSession(request);
         return Result.success(session);
@@ -93,6 +97,7 @@ public class InterviewController {
     public Result<SubmitAnswerResponse> submitAnswer(
             @PathVariable String sessionId,
             @RequestBody Map<String, Object> body) {
+        aiAvailabilityGuard.require(ProviderKind.CHAT);
         Integer questionIndex = (Integer) body.get("questionIndex");
         String answer = (String) body.get("answer");
         log.info("提交答案: 会话{}, 问题{}", sessionId, questionIndex);
@@ -140,6 +145,7 @@ public class InterviewController {
      */
     @PostMapping("/api/interview/sessions/{sessionId}/complete")
     public Result<Void> completeInterview(@PathVariable String sessionId) {
+        aiAvailabilityGuard.require(ProviderKind.CHAT);
         log.info("提前交卷: {}", sessionId);
         sessionService.completeInterview(sessionId);
         return Result.success(null);

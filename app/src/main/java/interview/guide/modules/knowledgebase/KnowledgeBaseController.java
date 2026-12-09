@@ -11,6 +11,8 @@ import interview.guide.modules.knowledgebase.service.KnowledgeBaseDeleteService;
 import interview.guide.modules.knowledgebase.service.KnowledgeBaseListService;
 import interview.guide.modules.knowledgebase.service.KnowledgeBaseQueryService;
 import interview.guide.modules.knowledgebase.service.KnowledgeBaseUploadService;
+import interview.guide.modules.llmprovider.model.ProviderKind;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -47,6 +49,7 @@ public class KnowledgeBaseController {
     private final KnowledgeBaseQueryService queryService;
     private final KnowledgeBaseListService listService;
     private final KnowledgeBaseDeleteService deleteService;
+    private final AiAvailabilityGuard aiAvailabilityGuard;
 
     /**
      * 获取所有知识库列表
@@ -94,6 +97,7 @@ public class KnowledgeBaseController {
     @RateLimit(dimension = RateLimit.Dimension.GLOBAL, count = 10)
     @RateLimit(dimension = RateLimit.Dimension.IP, count = 10)
     public Result<QueryResponse> queryKnowledgeBase(@Valid @RequestBody QueryRequest request) {
+        aiAvailabilityGuard.require(ProviderKind.CHAT, ProviderKind.EMBEDDING);
         return Result.success(queryService.queryKnowledgeBase(request));
     }
 
@@ -104,6 +108,8 @@ public class KnowledgeBaseController {
     @RateLimit(dimension = RateLimit.Dimension.GLOBAL, count = 5)
     @RateLimit(dimension = RateLimit.Dimension.IP, count = 5)
     public Flux<String> queryKnowledgeBaseStream(@Valid @RequestBody QueryRequest request) {
+        // 守卫必须先于任何流式准备：异常发生在返回 Flux 之前，客户端才能拿到普通 JSON 的 7006
+        aiAvailabilityGuard.require(ProviderKind.CHAT, ProviderKind.EMBEDDING);
         log.debug("收到知识库流式查询请求: kbIds={}, questionLength={}, 线程: {} (虚拟线程: {})",
             request.knowledgeBaseIds(), request.question().length(), Thread.currentThread(),
             Thread.currentThread().isVirtual());
@@ -157,6 +163,7 @@ public class KnowledgeBaseController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "name", required = false) String name,
             @RequestParam(value = "category", required = false) String category) {
+        aiAvailabilityGuard.require(ProviderKind.EMBEDDING);
         return Result.success(uploadService.uploadKnowledgeBase(file, name, category));
     }
 
@@ -211,6 +218,7 @@ public class KnowledgeBaseController {
     @RateLimit(dimension = RateLimit.Dimension.GLOBAL, count = 2)
     @RateLimit(dimension = RateLimit.Dimension.IP, count = 2)
     public Result<Void> revectorize(@PathVariable Long id) {
+        aiAvailabilityGuard.require(ProviderKind.EMBEDDING);
         uploadService.revectorize(id);
         return Result.success(null);
     }

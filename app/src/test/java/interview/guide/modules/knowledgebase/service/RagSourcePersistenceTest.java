@@ -16,6 +16,7 @@ import interview.guide.modules.knowledgebase.model.RagChatSessionEntity;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
 import interview.guide.modules.knowledgebase.repository.RagChatMessageRepository;
 import interview.guide.modules.knowledgebase.repository.RagChatSessionRepository;
+import interview.guide.modules.llmprovider.service.AiAvailabilityGuard;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -48,7 +49,9 @@ class RagSourcePersistenceTest {
     doReturn(2L).when(service).prepareStreamMessage(1L, "问题");
     doReturn(Flux.just("回答", footer)).when(service).getStreamAnswer(1L, "问题");
 
-    var events = new RagChatController(service).sendMessageStream(1L, new SendMessageRequest("问题"))
+    // 守卫 mock 成放行：本用例验的是 SSE 累积与来源尾注落库，不是 AI 可用性
+    var events = new RagChatController(service, mock(AiAvailabilityGuard.class))
+        .sendMessageStream(1L, new SendMessageRequest("问题"))
         .collectList().block();
 
     verify(messages).save(message);
