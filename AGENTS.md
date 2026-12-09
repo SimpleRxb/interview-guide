@@ -58,7 +58,7 @@ docker compose -f docker-compose.dev.yml up -d
 
 ## AI And Async Rules
 
-- 获取聊天模型统一走 `LlmProviderRegistry.getChatClientOrDefault(provider)`。
+- 获取聊天模型统一走 `LlmProviderRegistry` 的无参方法（`getChatClient` / `getPlainChatClient` / `getVoiceChatClient`），由 `llm_active_binding` 激活指针决定用哪个接入点。
 - 结构化输出统一走 `StructuredOutputInvoker`，不要在业务代码里复制重试逻辑。
 - Prompt 模板放在 `resources/prompts/`，使用 StringTemplate `.st`。
 - LLM、S3、外部 HTTP 调用不得放在数据库事务内。

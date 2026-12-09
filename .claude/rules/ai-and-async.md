@@ -14,7 +14,7 @@ paths:
 ## LLM Providers
 
 - Provider 配置来自 `app.ai.providers.{providerId}` 和默认 `app.ai.default-provider`。
-- ChatClient 获取统一使用 `LlmProviderRegistry.getChatClientOrDefault(provider)`。
+- ChatClient 获取统一使用 `LlmProviderRegistry` 的无参方法，激活指针决定接入点，调用方不再传 provider 字符串。
 - Provider 连通性测试要限制超时，并防止访问内网或特殊地址。
 - Spring AI 2.0.0 代码优先使用非 deprecated API。
 
