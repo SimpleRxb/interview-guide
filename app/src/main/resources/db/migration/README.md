@@ -11,3 +11,9 @@
 - 测试环境使用 H2 + `ddl-auto: create-drop`，默认关闭 Flyway。
 
 不要用 `psql` 直接执行本目录迁移脚本，否则 Flyway 无法记录执行历史，后续启动可能出现版本状态不一致。
+
+## V20261209__rebuild_llm_provider_config.sql
+
+破坏性重建 `llm_provider_config` 并删除 `llm_global_setting`，不迁移旧数据。
+升级该版本前必须确认旧库中的 provider 配置可以丢弃，或手工按新表结构重建。
+模型类型编码：1 CHAT / 2 EMBEDDING / 3 ASR / 4 TTS，见 `ProviderKind.java`。
