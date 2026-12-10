@@ -249,7 +249,7 @@ export default function SettingsPage() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setPendingDeactivate(null)}
+              onClick={() => { if (activatingId !== null) return; setPendingDeactivate(null); }}
               className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50"
             />
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -267,10 +267,17 @@ export default function SettingsPage() {
                   确定要停用当前启用的接入点 &ldquo;{pendingDeactivate.item.name}&rdquo; 吗？
                   停用后{KIND_LABELS[pendingDeactivate.kind]}服务会立刻回到未配置状态，相关功能会提示先去设置。
                 </p>
+                {/* 遮罩盖住页面级错误条，停用失败的文案必须写进框内，否则只剩 spinner 停住 */}
+                {pageError && (
+                  <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600
+                    dark:bg-red-900/30 dark:text-red-300">
+                    {pageError}
+                  </p>
+                )}
                 <div className="flex gap-3 justify-end">
                   <motion.button
                     onClick={() => setPendingDeactivate(null)}
-                    disabled={activatingId === 'all'}
+                    disabled={activatingId !== null}
                     className="px-5 py-2.5 border border-slate-200 dark:border-slate-600
                       text-slate-600 dark:text-slate-300 rounded-xl font-medium text-sm
                       hover:bg-slate-50 dark:hover:bg-slate-700 transition-all
@@ -282,7 +289,7 @@ export default function SettingsPage() {
                   </motion.button>
                   <motion.button
                     onClick={handleConfirmDeactivate}
-                    disabled={activatingId === 'all'}
+                    disabled={activatingId !== null}
                     className="px-5 py-2.5 text-white rounded-xl font-semibold text-sm
                       bg-slate-900 dark:bg-primary-600 transition-all
                       disabled:opacity-50 disabled:cursor-not-allowed"
@@ -313,7 +320,7 @@ export default function SettingsPage() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setPendingDelete(null)}
+              onClick={() => { if (deleting) return; setPendingDelete(null); }}
               className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50"
             />
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -331,6 +338,13 @@ export default function SettingsPage() {
                   确定要删除接入点 &ldquo;{pendingDelete.name}&rdquo; 吗？删除后无法恢复。
                   若它是当前启用项，{KIND_LABELS[pendingDelete.kind]}服务会立刻回到未配置状态。
                 </p>
+                {/* 同停用框：删除失败的文案写进框内，避免遮罩挡住页面级错误条 */}
+                {pageError && (
+                  <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600
+                    dark:bg-red-900/30 dark:text-red-300">
+                    {pageError}
+                  </p>
+                )}
                 <div className="flex gap-3 justify-end">
                   <motion.button
                     onClick={() => setPendingDelete(null)}
