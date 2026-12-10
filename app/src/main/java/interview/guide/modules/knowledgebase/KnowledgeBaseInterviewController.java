@@ -63,7 +63,9 @@ public class KnowledgeBaseInterviewController {
   public Result<QuestionGenStatusResponse> generateQuestions(
       @PathVariable Long id,
       @Valid @RequestBody GenerateKnowledgeBaseQuestionsRequest request) {
-    aiAvailabilityGuard.require(ProviderKind.CHAT);
+    // 出题链路同时依赖两类：向量检索（similaritySearch，检索为空即 KNOWLEDGE_BASE_QUERY_FAILED）
+    // 与对话生成，缺一类都会在任务里才失败，故入口一起拦
+    aiAvailabilityGuard.require(ProviderKind.CHAT, ProviderKind.EMBEDDING);
     return Result.success(questionService.submitGenerationTask(id, request));
   }
 
