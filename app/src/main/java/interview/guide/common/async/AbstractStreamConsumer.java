@@ -1,6 +1,8 @@
 package interview.guide.common.async;
 
 import interview.guide.common.constant.AsyncTaskStreamConstants;
+import interview.guide.common.exception.BusinessException;
+import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.infrastructure.redis.RedisService;
 import jakarta.annotation.PostConstruct;
@@ -93,7 +95,7 @@ public abstract class AbstractStreamConsumer<T> {
         }
     }
 
-    private void processMessage(StreamMessageId messageId, Map<String, String> data) {
+    void processMessage(StreamMessageId messageId, Map<String, String> data) {
         T payload;
         try {
             payload = parsePayload(messageId, data);
@@ -132,7 +134,10 @@ public abstract class AbstractStreamConsumer<T> {
         } catch (Exception e) {
             log.error("{} task failed: {}, error={}", taskDisplayName(), payloadIdentifier(payload),
                 ErrorLogSanitizer.summarize(e), ErrorLogSanitizer.forLogging(e));
-            if (retryCount < AsyncTaskStreamConstants.MAX_RETRY_COUNT) {
+            if (isNonRetryable(e)) {
+                markFailed(payload, truncateError(
+                    taskDisplayName() + " 未执行：" + e.getMessage()));
+            } else if (retryCount < AsyncTaskStreamConstants.MAX_RETRY_COUNT) {
                 retryMessage(payload, retryCount + 1);
             } else {
                 markFailed(payload, truncateError(
@@ -141,6 +146,15 @@ public abstract class AbstractStreamConsumer<T> {
             }
             ackMessage(messageId);
         }
+    }
+
+    /**
+     * 重投也必然失败的错误。未配置 AI 服务属于此类：用户不在设置页补配置，
+     * 重试多少次都是同一结果，还会在队列里空转数分钟。
+     */
+    protected boolean isNonRetryable(Exception e) {
+        return e instanceof BusinessException business
+            && ErrorCode.AI_NOT_CONFIGURED.getCode().equals(business.getCode());
     }
 
     protected int parseRetryCount(Map<String, String> data) {
