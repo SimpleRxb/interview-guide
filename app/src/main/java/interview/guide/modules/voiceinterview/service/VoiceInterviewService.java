@@ -344,29 +344,6 @@ public class VoiceInterviewService {
     }
 
     /**
-     * 旧版按轮数编码的摘要持久化（负 sequenceNum 编码 coveredTurns）。
-     * 生产路径禁止再调用——会写出新字段为空的行导致迁移反复触发；
-     * 仅供数据修复工具与旧测试兼容使用。
-     */
-    @Deprecated
-    @Transactional(rollbackFor = Exception.class)
-    public void saveSummaryRowLegacy(String sessionId, String summary, int coveredTurns) {
-        Long sessionIdLong = parseSessionId(sessionId);
-        sessionRepository.findByIdForUpdate(sessionIdLong)
-            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "会话不存在: " + sessionId));
-        VoiceInterviewMessageEntity row = messageRepository
-            .findFirstBySessionIdAndMessageTypeOrderBySequenceNumAsc(
-                sessionIdLong, VoiceInterviewMessageEntity.MESSAGE_TYPE_SUMMARY)
-            .orElseGet(() -> VoiceInterviewMessageEntity.builder()
-                .sessionId(sessionIdLong)
-                .messageType(VoiceInterviewMessageEntity.MESSAGE_TYPE_SUMMARY)
-                .build());
-        row.setAiGeneratedText(summary);
-        row.setSequenceNum(-(coveredTurns + 1));
-        messageRepository.save(row);
-    }
-
-    /**
      * Get conversation history as DTOs (for frontend)
      */
     public List<VoiceInterviewMessageDTO> getConversationHistoryDTO(String sessionId) {

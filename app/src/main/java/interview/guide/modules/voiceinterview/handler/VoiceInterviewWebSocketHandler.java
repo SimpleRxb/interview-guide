@@ -3,6 +3,10 @@ package interview.guide.modules.voiceinterview.handler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
+import interview.guide.common.ai.LlmProviderRegistry;
+import interview.guide.common.exception.BusinessException;
+import interview.guide.common.exception.ErrorCode;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import interview.guide.modules.voiceinterview.dto.WebSocketControlMessage;
 import interview.guide.modules.voiceinterview.dto.WebSocketSubtitleMessage;
 import interview.guide.modules.voiceinterview.model.VoiceInterviewMessageEntity;
@@ -451,7 +455,15 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
             log.warn("[Session: {}] ASR not ready after {}s, retrying ({}/{})",
                 sessionId, ASR_READY_CHECK_DELAY_SECONDS, nextRetry, MAX_ASR_READY_RETRY);
             sendAsrStatus(session, "asr_reconnecting", "语音识别连接较慢，正在自动重连");
-            restartDashScopeStt(sessionId);
+            try {
+                restartDashScopeStt(sessionId);
+            } catch (BusinessException e) {
+                // ASR 未配置/被删时 restart 直接抛 7006。这段跑在没人 join 的 ScheduledFuture 里，
+                // 异常不接住就到不了下面那条终态 sendError，客户端会一直停在"正在自动重连"。
+                log.warn("[Session: {}] ASR restart rejected, stop scheduling", sessionId, e);
+                sendError(session, e.getMessage());
+                return;
+            }
             scheduleAsrReadyCheck(sessionId, session, nextRetry);
             return;
         }
@@ -730,6 +742,7 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
                             }
                         } catch (Exception e) {
                             log.warn("[Session: {}] Fallback TTS failed: {}", sessionId, e.getMessage());
+                            notifyIfAiNotConfigured(session, e);
                         }
                     }
                 } else if (!ttsFutures.isEmpty()) {
@@ -739,6 +752,7 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
                     int totalSize = 0;
                     int failedCount = 0;
                     boolean audioSentByFallback = false;
+                    Throwable lastTtsFailure = null;
                     for (CompletableFuture<byte[]> f : ttsFutures) {
                         try {
                             byte[] pcm = f.get(ttsTimeoutSec, TimeUnit.SECONDS);
@@ -749,6 +763,7 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
                         } catch (Exception e) {
                             f.cancel(true);
                             failedCount++;
+                            lastTtsFailure = e;
                             log.warn("[Session: {}] TTS future failed for one sentence: {}", sessionId, e.getMessage());
                         }
                     }
@@ -774,6 +789,7 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
                             }
                         } catch (Exception e) {
                             log.warn("[Session: {}] Fallback TTS also failed: {}", sessionId, e.getMessage());
+                            lastTtsFailure = e;
                         }
                     }
 
@@ -792,6 +808,8 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
                         } else {
                             log.error("[Session: {}] All TTS calls returned empty audio", sessionId);
                             incrementCounter("app.voice.interview.tts.empty_audio", "status", "empty");
+                            // 全量失败里若是 TTS 未配置，客户端此前收不到任何提示（彻底无声）
+                            notifyIfAiNotConfigured(session, lastTtsFailure);
                         }
                     }
                 }
@@ -932,6 +950,25 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
                 "content", text,
                 "final", isFinal
         )));
+    }
+
+    /**
+     * TTS 全量失败时的用户可见提示：只有链上命中 AI 未配置（7006）才提示，
+     * 其余异常保持原有"只记日志 + counter"的形状，不把厂商报文透给前端。
+     * 包级可见仅为单测直接驱动，业务代码不要调用。
+     *
+     * @return 是否已向客户端发出提示
+     */
+    boolean notifyIfAiNotConfigured(WebSocketSession session, Throwable error) {
+        BusinessException notConfigured =
+            BusinessException.findInChain(error, ErrorCode.AI_NOT_CONFIGURED);
+        if (notConfigured == null) {
+            return false;
+        }
+        String message = notConfigured.getMessage();
+        sendError(session, (message == null || message.isBlank())
+            ? LlmProviderRegistry.notConfiguredMessage(ProviderKind.TTS) : message);
+        return true;
     }
 
     private void sendError(WebSocketSession session, String error) {

@@ -1,6 +1,10 @@
 package interview.guide.modules.voiceinterview.handler;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import interview.guide.common.ai.LlmProviderRegistry;
+import interview.guide.common.exception.BusinessException;
+import interview.guide.common.exception.ErrorCode;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import io.micrometer.core.instrument.MeterRegistry;
 import interview.guide.modules.voiceinterview.config.VoiceInterviewProperties;
 import interview.guide.modules.voiceinterview.context.VoiceContextCompressor;
@@ -31,12 +35,16 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -239,5 +247,71 @@ class VoiceInterviewWebSocketHandlerTest {
       assertThat(logs.toString()).contains("textLength=" + lateMarker.length());
       assertThat(logs.toString()).contains("textLength=" + finalMarker.length());
     }
+  }
+
+  @Nested
+  @DisplayName("AI 未配置的客户端可见性")
+  class AiNotConfiguredVisibility {
+
+    @Test
+    @DisplayName("ASR 重连抛 7006 时立刻回错误提示，不再静默停在自动重连")
+    void asrRestartNotConfiguredReachesClient() throws Exception {
+      handler = newHandler(new VoiceInterviewProperties(), new ObjectMapper());
+      WebSocketSession session = mock(WebSocketSession.class);
+      when(session.isOpen()).thenReturn(true);
+      fieldMap("sessions").put("61", session);
+      doThrow(new BusinessException(ErrorCode.AI_NOT_CONFIGURED,
+          LlmProviderRegistry.notConfiguredMessage(ProviderKind.ASR)))
+          .when(sttService).restartTranscription(eq("61"), any(), any(), any(), any());
+
+      Method method = VoiceInterviewWebSocketHandler.class.getDeclaredMethod(
+          "checkAsrReadyOrRetry", String.class, WebSocketSession.class, int.class);
+      method.setAccessible(true);
+      method.invoke(handler, "61", session, 0);
+
+      ArgumentCaptor<TextMessage> sent = ArgumentCaptor.forClass(TextMessage.class);
+      verify(session, atLeastOnce()).sendMessage(sent.capture());
+      String errorPayload = sent.getAllValues().stream()
+          .map(TextMessage::getPayload)
+          .filter(payload -> payload.contains("\"error\""))
+          .reduce((first, second) -> second)
+          .orElse("");
+      assertThat(errorPayload).contains("设置页").contains(ProviderKind.ASR.label());
+      // 抛错后必须中断排程，否则客户端只剩"正在自动重连"永远等不到终态
+      ScheduledThreadPoolExecutor scheduler =
+          (ScheduledThreadPoolExecutor) fieldValue("utteranceMergeScheduler");
+      assertThat(scheduler.getQueue()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("TTS 全量失败若是 7006 则提示语音合成未配置，其它异常维持静默")
+    void ttsAllFailedNotConfiguredReachesClient() throws Exception {
+      handler = newHandler(new VoiceInterviewProperties(), new ObjectMapper());
+      WebSocketSession session = mock(WebSocketSession.class);
+      when(session.isOpen()).thenReturn(true);
+
+      boolean notified = handler.notifyIfAiNotConfigured(session,
+          new BusinessException(ErrorCode.INTERNAL_ERROR, "TTS 合成失败",
+              new BusinessException(ErrorCode.AI_NOT_CONFIGURED,
+                  LlmProviderRegistry.notConfiguredMessage(ProviderKind.TTS))));
+      assertThat(notified).isTrue();
+
+      boolean notifiedOther = handler.notifyIfAiNotConfigured(session,
+          new IllegalStateException("HTTP 429 raw vendor body"));
+      assertThat(notifiedOther).isFalse();
+
+      ArgumentCaptor<TextMessage> sent = ArgumentCaptor.forClass(TextMessage.class);
+      verify(session).sendMessage(sent.capture());
+      assertThat(sent.getValue().getPayload())
+          .contains(ProviderKind.TTS.label())
+          .contains("设置页")
+          .doesNotContain("429");
+    }
+  }
+
+  private Object fieldValue(String fieldName) throws Exception {
+    Field field = VoiceInterviewWebSocketHandler.class.getDeclaredField(fieldName);
+    field.setAccessible(true);
+    return field.get(handler);
   }
 }
