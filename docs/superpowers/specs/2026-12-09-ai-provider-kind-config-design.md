@@ -111,7 +111,12 @@ VALUES (1, NULL, now()), (2, NULL, now()), (3, NULL, now()), (4, NULL, now());
 
 - 从 `application-dev.yml`、`application-test.yml`、`application-pre.yml`、`application-prod.yml` 删除 `app.ai.default-provider`、`app.ai.default-embedding-provider`、`app.ai.embedding-dimensions`、`app.ai.providers.dashscope.*`、`app.ai.providers.lmstudio.*`。上一轮为分环境迁移而加的这批 key 随本次改造变成死配置，一并撤掉。
 - `application.yml` 的预设 provider（`kimi` :113、`deepseek` :119、`glm` :125）同样删除，其 base-url 常量进 catalog。
-- **必须同步删除 `application.yml:278` 与 `:292`** 的 `api-key: ${app.ai.providers.dashscope.api-key}`（ASR 与 TTS 的链式引用）。若只删 providers 段而留下引用，属性解析失败 → 启动直接报错。这是本改动里最容易漏的一步。
+- **必须同步删除 `application.yml:278` 与 `:292`** 的 `api-key: ${app.ai.providers.dashscope.api-key}`（ASR 与 TTS 的链式引用）。若只删 providers 段而留下引用，配置读起来像还生效，容易误判。
+> **实施修正（终审 A-IMP-3 / 条目 33）**：原写"属性解析失败 → 启动直接报错"不成立。
+> 全仓没有任何 `@ConfigurationProperties` 绑定 `app.voice-interview.qwen.*`
+> （`VoiceInterviewProperties:21-67` 无 `qwen` 子树），Spring 的属性占位符是惰性解析，
+> 这两条 `${app.ai.providers.dashscope.api-key}` 链是**死配置，永不解析**，删不删都不会启动失败。
+> 删除仍是正确清理（避免误导），但它不是启动前置条件。
 - 保留 `app.ai.security.*`、`app.ai.structured-*`、`app.ai.rag.*`、`app.ai.advisors.*` —— 与"用哪家模型"无关。
 - `spring.ai.vectorstore.pgvector.dimensions: 1024`（application.yml:84）保留，它和 `vector_store.embedding public.vector(1024)` 绑定，注释已说明换环境不可改。
 
@@ -157,13 +162,21 @@ record VendorTemplate(ProviderCode code, String label, String defaultBaseUrl,
 public sealed interface KindConfig permits ChatConfig, EmbeddingConfig, AsrConfig, TtsConfig {}
 
 record ChatConfig(String model, Double temperature) {}
-record EmbeddingConfig(String model, @Min(1) int dimensions) {}   // 必须为 1024
-record AsrConfig(String url, String model, String language, String format, int sampleRate,
-                 boolean enableTurnDetection, String turnDetectionType,
-                 Float turnDetectionThreshold, int turnDetectionSilenceDurationMs) {}
-record TtsConfig(String model, String voice, String format, int sampleRate, String mode,
-                 String languageType, Float speechRate, int volume) {}
+record EmbeddingConfig(String model, Integer dimensions) {}        // 无 @Min，值必须为 1024
+record AsrConfig(String url, String model, String language, String format, Integer sampleRate,
+                 Boolean enableTurnDetection, String turnDetectionType,
+                 Float turnDetectionThreshold, Integer turnDetectionSilenceDurationMs) {}
+record TtsConfig(String model, String voice, String format, Integer sampleRate, String mode,
+                 String languageType, Float speechRate, Integer volume) {}
 ```
+
+> **实施修正（终审 A-IMP-3 / 条目 34）**：本节初稿用 primitive（`int dimensions` + `@Min(1)`、
+> `int sampleRate`、`boolean enableTurnDetection`、`int volume` 等），落地全是包装类型
+> （`EmbeddingConfig:3` 的 `Integer dimensions` 无 `@Min`、`AsrConfig:6-12` 的
+> `Integer/Boolean/Integer`、`TtsConfig:4-11` 的 `Integer`）。**可空性正是兜底代码存在的前提**：
+> `QwenAsrService:69-77` 与 `QwenTtsService:66-74` 在解析生效配置时把 null 补齐成删库前的
+> yaml 默认值，primitive 会让这些行失去意义并把拆箱 NPE 推到建连线程。
+> 维度只允许 1024 的约束由 `KindConfigCodec.validate` 承担，不用 `@Min`。
 
 **实施补记**：`AsrConfig.turnDetectionThreshold` 与 `TtsConfig.speechRate` 本节初稿写的是 `Double`，落地改为 `Float`。原因是 DashScope SDK 的 builder 形参就是 `Float`——`OmniRealtimeConfig.builder().turnDetectionThreshold(...)`（现 `QwenAsrService:265`）与 `QwenTtsRealtimeConfig.builder().speechRate(...)`（现 `QwenTtsService:161`）都直接吃 `Float`，声明成 `Double` 只会在调用点多一次 `floatValue()` 强转，把"谁定义精度"推到离 SDK 更近的地方。两个可空分量在解析生效配置时补齐为 `0.0f` / `1.0f`（`QwenAsrService:77`、`QwenTtsService:74`），与删除前的 yaml 默认值一致。
 
@@ -184,10 +197,21 @@ Entity 存 `String configJson`，`kind` 与 `config` 的实际类型不一致时
 ### 3.3 实体 / Repository / Service
 
 - `LlmProviderEntity`：`id` 由 `String` 改 `Long`，新增 `kind` / `provider`（枚举 + converter）、`name`、`configJson`；删 `model` / `embeddingModel` / `embeddingDimensions` / `supportsEmbedding` / `temperature` / `enabled` / `builtin`。`@PrePersist` / `@PreUpdate` 维持时间戳。
-- `LlmProviderRepository`：`JpaRepository<LlmProviderEntity, Long>`，新增 `findByKindAndName`、`findByKind`、`existsByBindingId`。
+- `LlmProviderRepository`：`JpaRepository<LlmProviderEntity, Long>`。
+  > **实施修正（终审 A-IMP-3 / 条目 35）**：初稿要求 `findByKind` / `existsByBindingId`，
+  > 实际落地是 `existsByKindAndName`（同 kind 重名判据，配合 `uk_llm_provider_kind_name`）、
+  > `findAllByOrderByKindAscNameAsc`（列表按类型分组）与 `clearByBindingId`
+  > （删行前把指向它的激活指针置 NULL，在 `LlmActiveBindingRepository` 上）。
+  > 按 kind 取行不需要查询方法——激活指针 `LlmActiveBindingRepository.findByKind` 才是入口。
 - `LlmActiveBindingEntity` / `Repository`：主键 `kind`，`bindingId` 可空。
 - `LlmProviderConfigService`：承担 CRUD、启用切换、连通性测试、status 聚合；`@Transactional` 只在 Service 层。删除原 `createProvider`/`updateProvider` 中的 yaml/env 写盘分支。
-- 保留 `ReentrantReadWriteLock`，但修正两处既有问题：
+- ~~保留 `ReentrantReadWriteLock`，但修正两处既有问题~~
+  > **实施修正（终审 A-IMP-3 / 条目 36）**：`ReentrantReadWriteLock` 没有保留，而是**整体删除**
+  > （`git grep ReentrantReadWriteLock app/src/main/java` = 0）。理由：写路径改成
+  > "事务提交后 `registry.reload()`"（初稿两处问题之一，已落地为
+  > `TransactionSynchronization.afterCommit`），读路径靠 `ConcurrentHashMap` +
+  > `resolvedCache` 的 `bindingId + updatedAt` 快照自愈，锁只剩把网络调用圈进临界区的害处。
+  > 现网无读写锁，`testProvider` / `testAsrConfig` 天然在锁外发 HTTP。
   - `testProvider`(:270) 与 `testAsrConfig`(:282) 不得在持锁期间发起网络调用；测试用的快照在锁内取、HTTP 在锁外发。
   - `registry.reload()` 不能早于事务提交（现 :404 在 `@Transactional` 内），改为 `TransactionSynchronization.afterCommit` 或移出事务方法。
 
@@ -203,7 +227,11 @@ EmbeddingModel getEmbeddingModel();                    // 不再回退到 chat p
 
 - 删除 `resolveDefaultProviderId` / `resolveDefaultEmbeddingProviderId`(:326-350) 的 yaml 回退，以及 `loadProviderOrThrow`(:352-369) 里 `IllegalArgumentException("Unknown LLM provider")`(:358) —— 改抛 7006，交给 `GlobalExceptionHandler` 的 `BusinessException` 分支(:33)。
 - `createEmbeddingModel`(:242-263) 的 `supportsEmbedding`/`embeddingModel` 判空改为 `kind=EMBEDDING` 是否存在。
-- 旧签名 `getChatClientOrDefault(provider)`（`LlmProviderRegistry` 对外，业务代码广泛调用）保留为按 `ProviderCode` 取指定配置，内部仍走"该行必须存在且 kind=CHAT"，未命中同样抛 7006。
+- ~~旧签名 `getChatClientOrDefault(provider)` 保留为按 `ProviderCode` 取指定配置~~
+  > **实施修正（终审 A-IMP-3 / 条目 37）**：该签名**直接删除**，调用点 0 残留
+  > （`git grep getChatClientOrDefault` 无命中）。保留它等于留一条绕过 `llm_active_binding`
+  > 激活指针的后门，与判据 1「唯一入口是 registry 的无参方法」相冲突；
+  > 按指定接入点取客户端的需求由设置页的连通性测试承担（它直接用行配置构造，不走 registry 缓存）。
 - 缓存 key 用 `id + updatedAt`，不用 provider 字符串。否则删掉一行、新建复用同 id 时会命中旧的 ChatClient；`reload()`(:153-159) 清缓存的行为保持。
 
 ### 3.5 语音链路改造
