@@ -152,10 +152,12 @@ class AbstractStreamConsumerRetryTest {
 
       assertThat(consumer.calls).noneMatch(call -> call.startsWith("retryMessage"));
       assertThat(consumer.calls).anyMatch(call -> call.startsWith("markFailed"));
+      // 外层 6006 的「向量化知识库失败」不能盖掉链级 7006 的设置页指引
+      assertThat(firstMarkFailed(consumer.calls))
+          .isEqualTo("markFailed:测试任务：" + AI_NOT_CONFIGURED_MESSAGE);
       Mockito.verify(redisService).streamAck("test-stream", "test-group",
           StreamMessageId.NEVER_DELIVERED);
     }
-
     @Test
     @DisplayName("7006 位于第 3 层（未超深度上限 5）仍判定为不可重试")
     void aiNotConfiguredWithinDepthLimitIsNotRetried() {
@@ -257,6 +259,66 @@ class AbstractStreamConsumerRetryTest {
       assertThat(errorText).startsWith("markFailed:测试任务：").doesNotContain("null");
       Mockito.verify(redisService).streamAck("test-stream", "test-group",
           StreamMessageId.NEVER_DELIVERED);
+    }
+  }
+
+  @Nested
+  @DisplayName("解析与完成状态的前置分支")
+  class PayloadAndCompletionGuards {
+
+    private Map<String, String> dataWithoutPayload(int retryCount) {
+      return Map.of(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(retryCount));
+    }
+
+    @Test
+    @DisplayName("payload 解析为 null 时只 ACK，不进入状态机")
+    void acksAndSkipsWhenPayloadNull() {
+      RecordingConsumer consumer = new RecordingConsumer(redisService,
+          new BusinessException(ErrorCode.AI_NOT_CONFIGURED, AI_NOT_CONFIGURED_MESSAGE));
+
+      consumer.processMessage(StreamMessageId.NEVER_DELIVERED, dataWithoutPayload(0));
+
+      assertThat(consumer.calls).isEmpty();
+      Mockito.verify(redisService).streamAck("test-stream", "test-group",
+          StreamMessageId.NEVER_DELIVERED);
+    }
+
+    @Test
+    @DisplayName("parsePayload 抛异常时 ACK 丢弃，既不重投也不标记失败")
+    void acksAndDiscardsWhenParsePayloadThrows() {
+      RecordingConsumer consumer = new RecordingConsumer(redisService,
+          new BusinessException(ErrorCode.AI_NOT_CONFIGURED, AI_NOT_CONFIGURED_MESSAGE));
+
+      consumer.processMessage(StreamMessageId.NEVER_DELIVERED, null);
+
+      assertThat(consumer.calls).isEmpty();
+      Mockito.verify(redisService).streamAck("test-stream", "test-group",
+          StreamMessageId.NEVER_DELIVERED);
+    }
+
+    @Test
+    @DisplayName("业务失败路径上不会记录 markCompleted")
+    void neverMarksCompletedOnFailurePath() {
+      RecordingConsumer consumer = new RecordingConsumer(redisService,
+          new BusinessException(ErrorCode.AI_NOT_CONFIGURED, AI_NOT_CONFIGURED_MESSAGE));
+
+      consumer.processMessage(StreamMessageId.NEVER_DELIVERED, data(0));
+
+      assertThat(consumer.calls).noneMatch(call -> call.equals("markCompleted"));
+      assertThat(consumer.calls).anyMatch(call -> call.startsWith("markFailed"));
+    }
+
+    @Test
+    @DisplayName("重试耗尽路径上同样不会记录 markCompleted")
+    void neverMarksCompletedAfterRetriesExhausted() {
+      RecordingConsumer consumer = new RecordingConsumer(redisService,
+          new BusinessException(ErrorCode.AI_SERVICE_TIMEOUT, "超时"));
+
+      consumer.processMessage(StreamMessageId.NEVER_DELIVERED,
+          data(AsyncTaskStreamConstants.MAX_RETRY_COUNT));
+
+      assertThat(consumer.calls).noneMatch(call -> call.equals("markCompleted"));
+      assertThat(consumer.calls).anyMatch(call -> call.startsWith("markFailed"));
     }
   }
 }

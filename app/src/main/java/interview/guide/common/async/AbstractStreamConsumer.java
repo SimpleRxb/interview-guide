@@ -164,11 +164,13 @@ public abstract class AbstractStreamConsumer<T> {
     }
 
     /**
-     * 不可重试任务的落库文案：异常自带用户可见 message 时直接用，
-     * message 缺失时退回异常本身，避免写出 "...：null"。
+     * 不可重试任务的落库文案：优先取链级 7006 的 message（Service 层重包后外层文案
+     * 只剩「向量化知识库失败」这类泛化描述，设置页指引会被吞掉）；链上没有或 message 为空
+     * 时退回异常本身的 message，仍为空则退回异常本身，避免写出 "...：null"。
      */
     private String describeNonRetryableError(Exception e) {
-        String message = e.getMessage();
+        BusinessException notConfigured = BusinessException.findInChain(e, ErrorCode.AI_NOT_CONFIGURED);
+        String message = notConfigured == null ? e.getMessage() : notConfigured.getMessage();
         return (message == null || message.isBlank()) ? e.toString() : message;
     }
 
