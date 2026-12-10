@@ -1,5 +1,6 @@
 package interview.guide.rag;
 
+import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.guide.modules.knowledgebase.model.VectorStatus;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
@@ -8,6 +9,9 @@ import interview.guide.modules.knowledgebase.service.KnowledgeBaseQueryPropertie
 import interview.guide.modules.knowledgebase.service.KnowledgeBaseVectorService;
 import interview.guide.modules.knowledgebase.service.KnowledgeBaseVectorProperties;
 import interview.guide.modules.knowledgebase.service.RagQueryExecution;
+import interview.guide.modules.llmprovider.model.ChatConfig;
+import interview.guide.modules.llmprovider.model.EmbeddingConfig;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -77,6 +81,8 @@ class RagEvaluationTest {
   private KnowledgeBaseQueryProperties queryProperties;
   @Autowired
   private KnowledgeBaseVectorProperties vectorProperties;
+  @Autowired
+  private LlmProviderRegistry providerRegistry;
 
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final Map<String, Long> fixtureKbIds = new HashMap<>();
@@ -423,35 +429,34 @@ class RagEvaluationTest {
   }
 
   /**
-   * 从测评库读取 Provider 快照（模型、Embedding 模型、温度），不含密钥。
+   * 生效接入点快照（名称、厂商、模型、温度/维度），不含密钥与 baseUrl。
+   * 激活指针已从 llm_global_setting 迁到 llm_active_binding，读取统一走
+   * {@link LlmProviderRegistry#findActive} 的无参契约，不再拼 SQL 读库。
    */
-  private Map<String, Object> providerSnapshot() throws Exception {
+  private Map<String, Object> providerSnapshot() {
     Map<String, Object> snapshot = new LinkedHashMap<>();
-    try (Connection conn = DriverManager.getConnection(evalDbUrl,
-        env("POSTGRES_USER", "postgres"), env("POSTGRES_PASSWORD", "123456"));
-        var stmt = conn.createStatement();
-        var rs = stmt.executeQuery(
-            "SELECT id, model, embedding_model, temperature FROM llm_provider_config"
-                + " WHERE id IN (SELECT default_chat_provider_id FROM llm_global_setting"
-                + "   UNION SELECT default_embedding_provider_id FROM llm_global_setting)")) {
-      while (rs.next()) {
-        String id = rs.getString("id");
-        snapshot.put("provider:" + id + ".model", rs.getString("model"));
-        snapshot.put("provider:" + id + ".embeddingModel", rs.getString("embedding_model"));
-        snapshot.put("provider:" + id + ".temperature", rs.getObject("temperature"));
-      }
-    }
-    try (Connection conn = DriverManager.getConnection(evalDbUrl,
-        env("POSTGRES_USER", "postgres"), env("POSTGRES_PASSWORD", "123456"));
-        var stmt = conn.createStatement();
-        var rs = stmt.executeQuery("SELECT default_chat_provider_id, default_embedding_provider_id"
-            + " FROM llm_global_setting")) {
-      while (rs.next()) {
-        snapshot.put("defaultChatProvider", rs.getString(1));
-        snapshot.put("defaultEmbeddingProvider", rs.getString(2));
-      }
-    }
+    putActiveProvider(snapshot, ProviderKind.CHAT);
+    putActiveProvider(snapshot, ProviderKind.EMBEDDING);
     return snapshot;
+  }
+
+  private void putActiveProvider(Map<String, Object> snapshot, ProviderKind kind) {
+    String prefix = "provider:" + kind.name().toLowerCase();
+    LlmProviderRegistry.ResolvedConfig config = providerRegistry.findActive(kind).orElse(null);
+    if (config == null) {
+      snapshot.put(prefix, "未配置（激活指针为空）");
+      return;
+    }
+    snapshot.put(prefix + ".name", config.name());
+    snapshot.put(prefix + ".vendor", config.provider().name());
+    if (config.config() instanceof ChatConfig chat) {
+      snapshot.put(prefix + ".model", chat.model());
+      snapshot.put(prefix + ".temperature", chat.temperature());
+    }
+    if (config.config() instanceof EmbeddingConfig embedding) {
+      snapshot.put(prefix + ".model", embedding.model());
+      snapshot.put(prefix + ".dimensions", embedding.dimensions());
+    }
   }
 
   private String springAiVersion() {
@@ -530,9 +535,8 @@ class RagEvaluationTest {
   }
 
   /**
-   * 测评库启动时会按 application.yml seed 空 key 的 Provider，
-   * 这里用开发库的真实配置整体替换（密文使用相同加密钥，可直接复制），
-   * 使 Embedding / Chat 走与开发环境一致的 Provider。
+   * 测评库是空库（不再有启动期播种），这里用开发库的真实配置整体替换
+   * （密文使用相同加密钥，可直接复制），使 Embedding / Chat 走与开发环境一致的接入点。
    */
   private void seedProvidersFromSourceDatabase() throws Exception {
     try (Connection source = DriverManager.getConnection(sourceDbUrl,
@@ -540,8 +544,10 @@ class RagEvaluationTest {
         Connection target = DriverManager.getConnection(evalDbUrl,
             env("POSTGRES_USER", "postgres"), env("POSTGRES_PASSWORD", "123456"))) {
       replaceTable(source, target, "llm_provider_config");
-      replaceTable(source, target, "llm_global_setting");
+      replaceTable(source, target, "llm_active_binding");
     }
+    // 绕过设置页写路径直接改库，缓存里可能还留着复制前的空指针，清一次保证后续解析读到位
+    providerRegistry.reload();
   }
 
   private void replaceTable(Connection source, Connection target, String table) throws Exception {

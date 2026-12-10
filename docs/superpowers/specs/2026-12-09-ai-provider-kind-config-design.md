@@ -95,6 +95,8 @@ VALUES (1, NULL, now()), (2, NULL, now()), (3, NULL, now()), (4, NULL, now());
 
 启动后空库是合法状态：`llm_active_binding` 四行 `binding_id = NULL`，`llm_provider_config` 零行。所有 AI 业务入口返回 7006（§4）。
 
+**实施补记**：本节初稿只写了"删除播种链路"，漏了另一处同样把 AI key 挡在启动期的地方——`QwenAsrService`（原 :118-124）与 `QwenTtsService`（原 :101-108）的 `@PostConstruct` 里各有一条 apiKey 空值硬校验，key 为空即抛异常阻断容器启动。这两处必须一并删除，否则"起来之后再配 AI key"这个目标不成立：删了播种、留了校验，启动仍然要求 yaml 里有 key。落地后这两个类不再有 `@PostConstruct`，ASR/TTS 的 url、key 与参数一律在调用时由 `LlmProviderRegistry.requireActive(ASR/TTS)` 从生效接入点解析（§3.5），未配置走 7006。这是设计阶段漏掉的一项，而非实现偏离。
+
 ### 2.2 加密密钥仍留在启动期
 
 `APP_AI_CONFIG_ENCRYPTION_KEY` 保留为启动必填项。`ApiKeyEncryptionService.init()`（`@PostConstruct`，:35-39）在 `requireEncryptionKey`（application.yml:95 默认 `true`）且未配 key 时抛 `BusinessException`。
@@ -158,10 +160,12 @@ record ChatConfig(String model, Double temperature) {}
 record EmbeddingConfig(String model, @Min(1) int dimensions) {}   // 必须为 1024
 record AsrConfig(String url, String model, String language, String format, int sampleRate,
                  boolean enableTurnDetection, String turnDetectionType,
-                 Double turnDetectionThreshold, int turnDetectionSilenceDurationMs) {}
+                 Float turnDetectionThreshold, int turnDetectionSilenceDurationMs) {}
 record TtsConfig(String model, String voice, String format, int sampleRate, String mode,
-                 String languageType, Double speechRate, int volume) {}
+                 String languageType, Float speechRate, int volume) {}
 ```
+
+**实施补记**：`AsrConfig.turnDetectionThreshold` 与 `TtsConfig.speechRate` 本节初稿写的是 `Double`，落地改为 `Float`。原因是 DashScope SDK 的 builder 形参就是 `Float`——`OmniRealtimeConfig.builder().turnDetectionThreshold(...)`（现 `QwenAsrService:265`）与 `QwenTtsRealtimeConfig.builder().speechRate(...)`（现 `QwenTtsService:161`）都直接吃 `Float`，声明成 `Double` 只会在调用点多一次 `floatValue()` 强转，把"谁定义精度"推到离 SDK 更近的地方。两个可空分量在解析生效配置时补齐为 `0.0f` / `1.0f`（`QwenAsrService:77`、`QwenTtsService:74`），与删除前的 yaml 默认值一致。
 
 一个 kind 一个类，字段与当前 `application.yml` 里对应的 yaml 键一一对应，便于后续按类型独立演进。
 
