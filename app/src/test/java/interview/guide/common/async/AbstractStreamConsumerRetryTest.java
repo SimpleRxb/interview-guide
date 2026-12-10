@@ -158,6 +158,7 @@ class AbstractStreamConsumerRetryTest {
       Mockito.verify(redisService).streamAck("test-stream", "test-group",
           StreamMessageId.NEVER_DELIVERED);
     }
+
     @Test
     @DisplayName("7006 位于第 3 层（未超深度上限 5）仍判定为不可重试")
     void aiNotConfiguredWithinDepthLimitIsNotRetried() {
