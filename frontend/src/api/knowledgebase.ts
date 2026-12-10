@@ -299,10 +299,10 @@ export const knowledgeBaseApi = {
     id: number,
     req: GenerateKnowledgeBaseQuestionsRequest
   ): Promise<QuestionGenStatusResponse> {
+    // 后端该端点已改为 require(CHAT, EMBEDDING) 多 kind 守卫，按 R73 不猜锚点、不带 aiKind
     return request.post<QuestionGenStatusResponse>(
       `/api/knowledgebase/${id}/questions/generate`,
-      req,
-      { aiKind: 'CHAT' }
+      req
     );
   },
 
