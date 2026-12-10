@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { skillApi, type SkillDTO, type CategoryDTO } from '../api/skill';
 import { historyApi, type ResumeListItem } from '../api/history';
+import { isNotConfigured } from '../api/apiError';
+import { getErrorMessage } from '../api/request';
 import { getSkillIcon } from '../utils/skillIcons';
 
 export type InterviewMode = 'text' | 'voice';
@@ -33,6 +35,7 @@ export interface InterviewConfigState {
   parsedCustomJdText: string;
   customCategories: CategoryDTO[];
   parsingJd: boolean;
+  jdParseError: string;
   jdNeedsReparse: boolean;
   isCustomStartDisabled: boolean;
 }
@@ -59,6 +62,7 @@ export function useInterviewConfig(options?: {
   const [parsedCustomJdText, setParsedCustomJdText] = useState('');
   const [customCategories, setCustomCategories] = useState<CategoryDTO[]>([]);
   const [parsingJd, setParsingJd] = useState(false);
+  const [jdParseError, setJdParseError] = useState('');
 
   const isCustomSkill = skillId === CUSTOM_SKILL_ID;
   const jdNeedsReparse = parsedCustomJdText.length > 0 && customJdText !== parsedCustomJdText;
@@ -94,12 +98,17 @@ export function useInterviewConfig(options?: {
       return;
     }
     setParsingJd(true);
+    setJdParseError('');
     try {
       const categories = await skillApi.parseJd(customJdText);
       setCustomCategories(categories);
       setParsedCustomJdText(customJdText);
-    } catch {
-      alert('JD 解析失败，请重试或选择预设主题');
+    } catch (err) {
+      // 原本这里是一个裸 alert()，会叠在全局 toast 之上。parse-jd 已声明
+      // suppressGlobalNotFoundToast，失败原因统一走调用方的内联展示，未配置和临时失败说两句不同的话。
+      setJdParseError(isNotConfigured(err)
+        ? getErrorMessage(err)
+        : 'JD 解析失败，请重试或选择预设主题');
     } finally {
       setParsingJd(false);
     }
@@ -135,6 +144,7 @@ export function useInterviewConfig(options?: {
     parsedCustomJdText,
     customCategories,
     parsingJd,
+    jdParseError,
     jdNeedsReparse,
     isCustomStartDisabled,
     isCustomSkill,

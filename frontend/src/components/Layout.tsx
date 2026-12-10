@@ -4,6 +4,7 @@ import {BookOpen, Calendar, ChevronRight, Database, FileStack, MessageSquare, Mo
 import {useTheme} from '../hooks/useTheme';
 import {useState} from 'react';
 import UnifiedInterviewModal, {UnifiedInterviewConfig} from './UnifiedInterviewModal';
+import {AiStatusContext, useAiStatusProvider} from '../hooks/useAiStatus';
 import {ROUTES} from '../constants/routes';
 
 interface NavItem {
@@ -25,6 +26,9 @@ export default function Layout() {
   const currentPath = location.pathname;
   const {theme, toggleTheme} = useTheme();
   const navigate = useNavigate();
+  // 挂在 Layout 顶层而不是各个入口页里：路由切换时 motion.div 会按 currentPath 重挂载，
+  // Provider 放在它外层才不会每次换页都重打一次 /status。
+  const aiStatus = useAiStatusProvider();
   const [interviewModalPreset, setInterviewModalPreset] = useState<{
     defaultMode: 'text' | 'voice';
     defaultResumeId?: number;
@@ -105,7 +109,7 @@ export default function Layout() {
       id: 'system',
       title: '系统',
       items: [
-        { id: 'settings', path: '/settings', label: '设置', icon: Settings, description: '管理模型和语音服务' },
+        { id: 'settings', path: ROUTES.settings, label: '设置', icon: Settings, description: '管理模型和语音服务' },
       ],
     },
   ];
@@ -131,7 +135,7 @@ export default function Layout() {
     return currentPath.startsWith(path);
   };
 
-  return (
+  const shell = (
     <div className="flex min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50 dark:from-slate-900 dark:to-slate-800">
       {/* 左侧边栏 */}
       <aside className="w-64 bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-700 fixed h-screen left-0 top-0 z-50 flex flex-col">
@@ -255,5 +259,13 @@ export default function Layout() {
         startButtonText={interviewModalPreset?.startButtonText || '开始面试'}
       />
     </div>
+  );
+
+  // Provider 包住整块 return、而不是 Outlet 那一层：motion.div 的 key 会按路径重挂载，
+  // 状态放在它外层，入口页每次进出自如而 /status 只在 Layout 生命周期里打一次。
+  return (
+    <AiStatusContext.Provider value={aiStatus}>
+      {shell}
+    </AiStatusContext.Provider>
   );
 }

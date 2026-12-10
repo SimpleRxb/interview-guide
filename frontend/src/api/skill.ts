@@ -36,6 +36,11 @@ export const skillApi = {
   },
 
   async parseJd(jdText: string): Promise<CategoryDTO[]> {
-    return request.post<CategoryDTO[]>('/api/interview/skills/parse-jd', { jdText }, { aiKind: 'CHAT' });
+    // 端点不在 guard 列表里，但 InterviewSkillService 直接 getChatClient()，未配置同样抛 7006。
+    // 单 kind 可以锚到 ?kind=chat，同时把提示交给页面内联展示，不再叠原生 alert 和全局 toast。
+    return request.post<CategoryDTO[]>('/api/interview/skills/parse-jd', { jdText }, {
+      aiKind: 'CHAT',
+      suppressGlobalNotFoundToast: true,
+    });
   },
 };

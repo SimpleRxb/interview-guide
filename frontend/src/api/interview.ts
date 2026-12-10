@@ -40,6 +40,9 @@ export const interviewApi = {
     return request.post<InterviewSession>('/api/interview/sessions', req, {
       timeout: 180000, // 3分钟超时，AI生成问题需要时间
       aiKind: 'CHAT',
+      // 这一步失败会把用户留在创建页，页面自己按 code 分流出「去设置」还是「请重试」，
+      // 再叠一条全局 toast 就变成两句互相打脸的提示同屏。
+      suppressGlobalNotFoundToast: true,
     });
   },
 

@@ -12,6 +12,11 @@ declare module 'axios' {
      * 多 kind 端点不要钉死某个值——后端按声明顺序报第一个缺失项，前端静态猜不到。
      */
     aiKind?: ProviderKind;
+    /**
+     * 抑制 7006 的全局 toast：调用点自己已经有内联错误展示时用，免得「请重试」这类
+     * 页面文案和「去设置」这条 toast 同屏互相打脸。只影响提示，不影响抛出的 ApiError。
+     */
+    suppressGlobalNotFoundToast?: boolean;
   }
 }
 

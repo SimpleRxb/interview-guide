@@ -9,6 +9,7 @@ import { ScheduleCalendar } from '../components/interviewschedule/ScheduleCalend
 import { ScheduleList } from '../components/interviewschedule/ScheduleList';
 import { InterviewFormModal } from '../components/interviewschedule/InterviewFormModal';
 import { CalendarErrorBoundary } from '../components/interviewschedule/CalendarErrorBoundary';
+import AiStatusBanner from '../components/AiStatusBanner';
 import ConfirmDialog from '../components/ConfirmDialog';
 import type { InterviewSchedule, InterviewFormData, InterviewStatus } from '../types/interviewSchedule';
 
@@ -163,6 +164,10 @@ export const InterviewSchedulePage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto p-6">
+      {/* 解析邀约文本走 /api/interview-schedule/parse，后端只守卫 CHAT；弹窗在子组件里，
+          这里只做页面级提示，不把禁用状态穿透进 InterviewFormModal。 */}
+      <AiStatusBanner needs={['CHAT']} />
+
       <ScheduleHeader
         view={view}
         onViewChange={setView}

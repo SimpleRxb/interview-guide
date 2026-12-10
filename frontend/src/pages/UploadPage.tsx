@@ -9,5 +9,6 @@ export default function UploadPage({ onBack }: { onBack: () => void }) {
     adapter={resumeUploadAdapter}
     backLabel="返回简历库"
     onBack={onBack}
+    aiNeeds={['CHAT']}
   />;
 }

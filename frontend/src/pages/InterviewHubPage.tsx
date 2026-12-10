@@ -18,6 +18,9 @@ import {
   type InterviewMode,
   DIFFICULTY_OPTIONS,
 } from '../hooks/useInterviewConfig';
+import AiStatusBanner, { hasMissing } from '../components/AiStatusBanner';
+import { useAiStatus } from '../hooks/useAiStatus';
+import type { ProviderKind } from '../types/llmProvider';
 import {ROUTES} from '../constants/routes';
 
 // 统一的面试记录项
@@ -36,6 +39,10 @@ export default function InterviewHubPage() {
   const navigate = useNavigate();
 
   const config = useInterviewConfig({ autoLoad: false });
+  const { status } = useAiStatus();
+  // 发起入口的门禁按模式取：语音建会话同时守卫 CHAT/ASR/TTS，文字链路只守卫 CHAT。
+  const aiNeeds: ProviderKind[] = config.mode === 'voice' ? ['CHAT', 'ASR', 'TTS'] : ['CHAT'];
+  const aiBlocked = hasMissing(status, aiNeeds);
 
   // === 最近面试记录 ===
   const [recentInterviews, setRecentInterviews] = useState<RecentInterviewItem[]>([]);
@@ -141,6 +148,8 @@ export default function InterviewHubPage() {
         </h1>
         <p className="text-slate-500 dark:text-slate-400 mt-1">选择面试模式和方向，快速开始练习</p>
       </div>
+
+      <AiStatusBanner needs={aiNeeds} />
 
       {/* 配置区域 */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700 p-6 mb-8">
@@ -314,6 +323,11 @@ export default function InterviewHubPage() {
                       JD 已修改，请重新解析后再开始面试。
                     </p>
                   )}
+                  {config.jdParseError && (
+                    <p className="text-xs text-red-600 dark:text-red-400">
+                      {config.jdParseError}
+                    </p>
+                  )}
                 </div>
               </motion.div>
             )}
@@ -447,7 +461,7 @@ export default function InterviewHubPage() {
             onClick={handleStart}
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.99 }}
-            disabled={config.isCustomStartDisabled}
+            disabled={config.isCustomStartDisabled || aiBlocked}
             className="w-full px-6 py-3 rounded-xl font-semibold text-sm transition-all
               bg-gradient-to-r from-primary-500 to-primary-600 hover:from-primary-600 hover:to-primary-700
               text-white shadow-lg shadow-primary-500/25 disabled:opacity-50 disabled:cursor-not-allowed"

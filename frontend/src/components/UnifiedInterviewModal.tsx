@@ -313,6 +313,11 @@ export default function UnifiedInterviewModal({
                             JD 已修改，请重新解析后再开始面试。
                           </p>
                         )}
+                        {config.jdParseError && (
+                          <p className="text-xs text-red-600 dark:text-red-400">
+                            {config.jdParseError}
+                          </p>
+                        )}
                       </div>
                     </motion.div>
                   )}

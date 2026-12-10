@@ -1,6 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import {motion} from 'framer-motion';
 import {interviewApi} from '../api/interview';
+import {isNotConfigured} from '../api/apiError';
+import {getErrorMessage} from '../api/request';
 import ConfirmDialog from '../components/ConfirmDialog';
 import InterviewChatPanel from '../components/InterviewChatPanel';
 import InterviewPageHeader from '../components/InterviewPageHeader';
@@ -103,7 +105,9 @@ export default function Interview({
       initSession(newSession);
       onSessionCreated?.(newSession.sessionId);
     } catch (err) {
-      setError('创建面试失败，请重试');
+      // 该请求已声明 suppressGlobalNotFoundToast，7006 不会弹全局 toast，文案在这里分流出：
+      // 未配置要说「去设置页配置」，只有真·临时失败才让用户「请重试」。
+      setError(isNotConfigured(err) ? getErrorMessage(err) : '创建面试失败，请重试');
       console.error(err);
     } finally {
       setIsCreating(false);

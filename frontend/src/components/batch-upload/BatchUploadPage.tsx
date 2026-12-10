@@ -2,9 +2,12 @@ import { AlertCircle, ArrowLeft, Upload } from 'lucide-react';
 
 import BatchUploadDropzone from './BatchUploadDropzone';
 import BatchUploadList from './BatchUploadList';
+import AiStatusBanner, { hasMissing } from '../AiStatusBanner';
+import { useAiStatus } from '../../hooks/useAiStatus';
 import { useBatchUpload } from '../../hooks/useBatchUpload';
 import { MAX_BATCH_FILES, MAX_CONCURRENT_UPLOADS } from '../../utils/batchUpload';
 import type { BatchUploadAdapter, FileUploadPolicy } from '../../types/batchUpload';
+import type { ProviderKind } from '../../types/llmProvider';
 
 interface BatchUploadPageProps {
   entityLabel: string;
@@ -13,13 +16,21 @@ interface BatchUploadPageProps {
   customNamePlaceholder?: string;
   backLabel: string;
   onBack: () => void;
+  /**
+   * 本入口依赖的 AI 模型类型：传了才渲染横幅并参与禁用。
+   * 简历上传守卫 CHAT，知识库上传守卫 EMBEDDING，两边缺服务都必须先把文件挡在队列外。
+   */
+  aiNeeds?: ProviderKind[];
 }
 
 export default function BatchUploadPage({
-  entityLabel, policy, adapter, customNamePlaceholder, backLabel, onBack,
+  entityLabel, policy, adapter, customNamePlaceholder, backLabel, onBack, aiNeeds,
 }: BatchUploadPageProps) {
   const batchUpload = useBatchUpload(adapter, policy);
+  const { status } = useAiStatus();
   const processLabel = adapter.processLabel;
+  // 未配置才禁用；status 还没拿到时不禁用，返回按钮更不参与（否则用户会被锁在页面里）。
+  const aiBlocked = aiNeeds !== undefined && hasMissing(status, aiNeeds);
 
   return (
     <div className="mx-auto max-w-5xl pb-16 pt-10">
@@ -31,6 +42,8 @@ export default function BatchUploadPage({
           单批最多 {MAX_BATCH_FILES} 个文件，同时上传 {MAX_CONCURRENT_UPLOADS} 个，上传后自动异步{processLabel}
         </p>
       </div>
+
+      {aiNeeds && <AiStatusBanner needs={aiNeeds} />}
 
       <BatchUploadDropzone
         entityLabel={entityLabel}
@@ -76,6 +89,7 @@ export default function BatchUploadPage({
           <button
             type="button"
             onClick={batchUpload.enqueueReadyItems}
+            disabled={aiBlocked}
             className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 px-8 py-3 font-semibold text-white shadow-lg shadow-emerald-500/30 transition hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Upload className="h-5 w-5" />

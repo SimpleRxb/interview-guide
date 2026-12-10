@@ -1,4 +1,7 @@
 import { API_BASE_URL, getErrorMessage, getResultError, parseResultPayload } from './request';
+import { isNotConfigured } from './apiError';
+import { toastBus } from '../utils/toastBus';
+import type { ProviderKind } from '../types/llmProvider';
 
 type SseParseMode = 'line' | 'event';
 
@@ -12,6 +15,12 @@ interface StreamSseOptions {
   trimDataPrefixSpace?: boolean;
   unescapeEscapedNewlines?: boolean;
   dataJoiner?: string;
+  /**
+   * 本次流式调用依赖的模型类型，仅用于 7006 提示跳哪个设置分组。
+   * 多 kind 守卫的端点（KB 问答同时 require CHAT + EMBEDDING）留空，让锚点退回 /settings 根路径，
+   * 前端在这里猜一个反而会把用户带到错误的分组。
+   */
+  aiKind?: ProviderKind;
 }
 
 function toApiUrl(url: string): string {
@@ -275,6 +284,13 @@ export async function streamSse(options: StreamSseOptions): Promise<void> {
     await readStream(response, options);
     options.onComplete();
   } catch (error) {
-    options.onError(new Error(getErrorMessage(error)));
+    // SSE 走 fetch，不经过 axios 拦截器，未配置的引导提示只能在这里补一次；
+    // 页面组件不要再各自判一遍 7006，否则同一个失败会冒出两条口径不同的提示。
+    if (isNotConfigured(error)) {
+      toastBus.notConfigured(options.aiKind, getErrorMessage(error));
+    }
+    // ApiError 本身就是 Error，原样交给调用方才能保住 code；
+    // 此前这里统一 new Error(getErrorMessage(error)) 会把 code 抹掉，页面只剩一句裸文案。
+    options.onError(error instanceof Error ? error : new Error(getErrorMessage(error)));
   }
 }

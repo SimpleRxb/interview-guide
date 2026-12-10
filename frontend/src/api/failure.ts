@@ -8,9 +8,11 @@ export interface FailureResult {
   message: string;
 }
 
-/** axios config 上本模块关心的部分，只有 aiKind。 */
+/** axios config 上本模块关心的部分，只有 aiKind 与抑制开关。 */
 export interface FailureConfig {
   aiKind?: ProviderKind;
+  /** 调用点自带内联错误展示时，7006 不再叠加全局 toast——两处提示互相矛盾比少一处更糟。 */
+  suppressGlobalNotFoundToast?: boolean;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface FailureConfig {
  */
 export function handleFailure(result: FailureResult, config: FailureConfig): ApiError {
   const error = new ApiError(result.message || '请求失败', result.code);
-  if (isNotConfigured(error)) {
+  if (isNotConfigured(error) && !config.suppressGlobalNotFoundToast) {
     // 未配置属于"必须去设置页"的错误，统一在这里冒泡，页面不必各自 try/catch 再拼一遍提示。
     // aiKind 缺省时不猜锚点：多 kind 端点上前端静态不知道缺的是哪个服务。
     toastBus.notConfigured(config.aiKind, error.message);
