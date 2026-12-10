@@ -358,7 +358,7 @@ export const knowledgeBaseApi = {
   },
 
   async createInterviewSession(req: CreateKnowledgeBaseInterviewRequest): Promise<InterviewSession> {
-    return request.post<InterviewSession>('/api/knowledgebase-interviews/sessions', req);
+    return request.post<InterviewSession>('/api/knowledgebase-interviews/sessions', req, { aiKind: 'CHAT' });
   },
 
   async getInterviewCapacity(

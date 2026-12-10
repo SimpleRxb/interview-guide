@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { toastBus, type ToastPayload } from '../utils/toastBus';
+import { toastBus, toastKey, type ToastPayload } from '../utils/toastBus';
 
 const ICONS = { error: AlertCircle, success: CheckCircle2, info: Info } as const;
 const TONE_CLASSES = {
@@ -14,31 +14,60 @@ const TOAST_DISMISS_MS = 5000;
 /** 同屏上限：批量失败时宁可丢最旧的，也不要堆出一屏红。 */
 const MAX_VISIBLE_TOASTS = 4;
 
-type ToastItem = ToastPayload & { id: number };
+type ToastItem = ToastPayload & { id: number; key: string; count: number };
 
 export default function ToastHost() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const navigate = useNavigate();
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  /** 当前在屏幕上那几条的身份 → id。去重与续命都读这张表，条目离屏时必须同步撤掉。 */
+  const idsByKey = useRef(new Map<string, number>());
+
+  function dismiss(id: number) {
+    const timer = timers.current.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timers.current.delete(id);
+    }
+    idsByKey.current.forEach((mappedId, key) => {
+      if (mappedId === id) idsByKey.current.delete(key);
+    });
+    setToasts((current) => current.filter((item) => item.id !== id));
+  }
 
   useEffect(() => {
     let nextId = 0;
+    function armTimer(id: number) {
+      timers.current.set(id, setTimeout(() => dismiss(id), TOAST_DISMISS_MS));
+    }
     const unsubscribe = toastBus.subscribe((payload) => {
+      const key = toastKey(payload);
+      const visibleId = idsByKey.current.get(key);
+      if (visibleId !== undefined) {
+        // 同一条还挂在屏幕上：不新起，只把它的消失计时重新挂上并累计次数，
+        // 于是批量失败期间引导条会一直在，而不是 5s 后先消失。
+        clearTimeout(timers.current.get(visibleId));
+        armTimer(visibleId);
+        setToasts((current) => current.map((item) => (
+          item.id === visibleId ? { ...item, count: item.count + 1 } : item
+        )));
+        return;
+      }
       const id = nextId++;
-      setToasts((current) => [...current, { ...payload, id }].slice(-MAX_VISIBLE_TOASTS));
-      timers.current.set(id, setTimeout(
-        () => setToasts((current) => current.filter((item) => item.id !== id)),
-        TOAST_DISMISS_MS,
-      ));
+      idsByKey.current.set(key, id);
+      setToasts((current) => [...current, { ...payload, id, key, count: 1 }].slice(-MAX_VISIBLE_TOASTS));
+      armTimer(id);
     });
     return () => {
       unsubscribe();
       timers.current.forEach((timer) => clearTimeout(timer));
       timers.current.clear();
+      idsByKey.current.clear();
     };
   }, []);
 
-  // 已经离开列表的 toast（自动消失或手动关闭）立刻撤掉计时器，免得 5s 后再触发一次无谓的重渲染。
+  // 已经离开列表的 toast（自动消失、手动关闭、被同屏上限挤掉）立刻撤掉计时器与 key 索引，
+  // 免得同内容的下一次事件去续一条已经不存在的 toast。
   useEffect(() => {
     const visible = new Set(toasts.map((toast) => toast.id));
     timers.current.forEach((timer, id) => {
@@ -46,6 +75,9 @@ export default function ToastHost() {
         clearTimeout(timer);
         timers.current.delete(id);
       }
+    });
+    idsByKey.current.forEach((id, key) => {
+      if (!visible.has(id)) idsByKey.current.delete(key);
     });
   }, [toasts]);
 
@@ -63,6 +95,9 @@ export default function ToastHost() {
           >
             <Icon className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="max-w-xs">{toast.message}</span>
+            {toast.count > 1 && (
+              <span className="text-xs opacity-70">×{toast.count}</span>
+            )}
             {action && (
               <button
                 type="button"
@@ -75,7 +110,7 @@ export default function ToastHost() {
             <button
               type="button"
               aria-label="关闭提示"
-              onClick={() => setToasts((current) => current.filter((item) => item.id !== toast.id))}
+              onClick={() => dismiss(toast.id)}
             >
               <X className="h-4 w-4 opacity-60" />
             </button>

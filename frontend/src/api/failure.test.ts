@@ -65,16 +65,19 @@ test('7006 带 aiKind 时锚到该类别的设置分组', () => {
   stop();
 });
 
-test('一次失败恰发一条 toast，同内容重复失败收敛成一条', () => {
+test('一次失败恰发一条通知，同内容重复失败每次都送达', () => {
   const { seen, stop } = collect();
   const result = { code: 7006, message: '尚未配置对话服务，请先在设置页完成配置（去重用例）' };
 
   handleFailure(result, { aiKind: 'CHAT' });
   assert.equal(seen.length, 1);
 
+  // bus 不做抑制：同内容重复也要到达订阅方，否则用户关掉引导条后重试会毫无反馈。
+  // "同屏只有一条"由 Toast.tsx 按 toastKey 续命实现，不在这个出口上。
   handleFailure(result, { aiKind: 'CHAT' });
   handleFailure(result, { aiKind: 'CHAT' });
-  assert.equal(seen.length, 1);
+  assert.equal(seen.length, 3);
+  assert.equal(seen[2].action?.to, ROUTES.settingsFor('CHAT'));
 
   stop();
 });

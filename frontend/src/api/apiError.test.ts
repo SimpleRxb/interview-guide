@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AI_NOT_CONFIGURED, ApiError, isNotConfigured } from './apiError.ts';
-import { toastBus, type ToastPayload } from '../utils/toastBus.ts';
+import { toastBus, toastKey, type ToastPayload } from '../utils/toastBus.ts';
 import { ROUTES } from '../constants/routes.ts';
 
 test('ApiError 保留后端 code，message 不变', () => {
@@ -101,20 +101,47 @@ test('kind 缺省时锚点退回设置页根路径，不带 ?kind=', () => {
   unsubscribe();
 });
 
-test('可见期内同内容重复 emit 只送达一条', () => {
+test('bus 不抑制：同 payload 连发每次都通知，去重的权威在 Toast.tsx', () => {
   const seen: ToastPayload[] = [];
   const unsubscribe = toastBus.subscribe((payload) => seen.push(payload));
+  const action = { label: '去设置', to: ROUTES.settingsFor('EMBEDDING') };
 
-  toastBus.error('批量上传时同一条失败', { label: '去设置', to: ROUTES.settingsFor('EMBEDDING') });
-  toastBus.error('批量上传时同一条失败', { label: '去设置', to: ROUTES.settingsFor('EMBEDDING') });
-  toastBus.error('批量上传时同一条失败', { label: '去设置', to: ROUTES.settingsFor('EMBEDDING') });
-  assert.equal(seen.length, 1);
+  // 批量上传的 10 次同内容失败必须 10 次都到达订阅方：命中重复时在 bus 里吞掉，
+  // 会让"用户关掉引导条后 2s 重试"变成静默失败（UI 不知道要重新挂一条）。
+  toastBus.error('批量上传时同一条失败', action);
+  toastBus.error('批量上传时同一条失败', action);
+  toastBus.error('批量上传时同一条失败', action);
+  assert.equal(seen.length, 3);
+  assert.deepEqual(seen[1], seen[0]);
 
-  // 锚点不同的同文案是不同的一条，不能被误收敛掉
-  toastBus.error('批量上传时同一条失败', { label: '去设置', to: ROUTES.settings });
-  assert.equal(seen.length, 2);
+  // 7006 走 notConfigured 同样每次都通知；同屏只剩一条靠 toastKey 在 UI 侧续命。
+  toastBus.notConfigured('CHAT');
+  toastBus.notConfigured('CHAT');
+  assert.equal(seen.length, 5);
+  assert.equal(seen[3].action?.to, '/settings?kind=chat');
 
   unsubscribe();
+});
+
+test('toastKey 用 tone + message + 锚点三项定身份', () => {
+  const embedding = ROUTES.settingsFor('EMBEDDING');
+  const base: ToastPayload = { message: '尚未配置向量服务', tone: 'error', action: { label: '去设置', to: embedding } };
+
+  // 三项相同即同一条，按钮文字不参与身份
+  assert.equal(toastKey(base), toastKey({ ...base, action: { label: '前往设置', to: embedding } }));
+
+  // 锚点不同的同文案是两条，不能被误并
+  assert.notEqual(toastKey(base), toastKey({ ...base, action: { label: '去设置', to: ROUTES.settings } }));
+  // 文案或 tone 不同也是两条
+  assert.notEqual(toastKey(base), toastKey({ ...base, message: '另一条文案' }));
+  assert.notEqual(toastKey(base), toastKey({ ...base, tone: 'success' }));
+
+  // 边界：无 action 与 action.to 为空串落进同一个 key（实现是 `${action?.to ?? ''}`），
+  // 生产路径上 success/info 都不带 action，只会走前半边，这条断言把空 to 的形状钉住。
+  assert.equal(
+    toastKey({ message: '已保存', tone: 'success' }),
+    toastKey({ message: '已保存', tone: 'success', action: { label: '去设置', to: '' } }),
+  );
 });
 
 test('单个订阅方抛错不影响其余订阅方，也不冒泡给 emit 调用方', () => {

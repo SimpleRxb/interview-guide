@@ -98,9 +98,10 @@ export async function resolveBlobDownload(blob: Blob): Promise<Blob> {
     throw new ApiError(result.message || '文件下载失败', result.code);
   }
 
+  // 这一支的 result.code 恒为成功码，给错误对象挂 200 只会误导后来人，因此不带 code。
   throw new ApiError(result.message && result.message !== 'success'
     ? result.message
-    : '文件下载失败：服务端未返回文件内容', result.code);
+    : '文件下载失败：服务端未返回文件内容');
 }
 
 async function getErrorFromResponseData(data: unknown): Promise<Error | null> {

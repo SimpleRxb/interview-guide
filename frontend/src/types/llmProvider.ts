@@ -18,6 +18,7 @@ export interface ChatConfig {
 
 export interface EmbeddingConfig {
   model: string;
+  /** 后端 KindConfigCodec 只接受 1024（对齐 EmbeddingConfig.VECTOR_STORE_DIMENSIONS），填别的值保存时会被拒。 */
   dimensions: number;
 }
 
