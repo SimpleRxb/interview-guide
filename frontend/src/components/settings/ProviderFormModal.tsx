@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import type { ProviderItem, ProviderKind, SaveProviderRequest, VendorTemplate } from '../../types/llmProvider';
-import { KIND_LABELS } from '../../pages/aiStatus';
+import { PROVIDER_KIND_LABELS } from '../../types/llmProvider';
 
 interface Props {
   kind: ProviderKind;
@@ -172,7 +172,7 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
         dark:bg-slate-800"
         onClick={(e) => e.stopPropagation()}>
         <h2 className="mb-4 text-lg font-semibold text-slate-800 dark:text-white">
-          {editing ? '编辑' : '新建'}{KIND_LABELS[kind]}接入点
+          {editing ? '编辑' : '新建'}{PROVIDER_KIND_LABELS[kind]}接入点
         </h2>
 
         <div className="space-y-3">
@@ -237,7 +237,8 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
               {field.hint && (
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   {field.hint}
-                  {editing && String(editing.config.format) !== 'pcm'
+                  {/* 历史行可能带着偏离的 sampleRate 进来（6361528 曾发过可编辑值），两字段任一偏离都要预告规范化 */}
+                  {editing && (String(editing.config.format) !== 'pcm' || String(editing.config.sampleRate) !== '24000')
                     && '；保存会将 format/sampleRate 规范化为 pcm / 24000'}
                 </p>
               )}
