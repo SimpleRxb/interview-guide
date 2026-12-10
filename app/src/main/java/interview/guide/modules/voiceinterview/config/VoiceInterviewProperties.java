@@ -25,7 +25,6 @@ public class VoiceInterviewProperties {
     private AliyunConfig aliyun = new AliyunConfig();
     private RateLimitConfig rateLimit = new RateLimitConfig();
     private AudioConfig audio = new AudioConfig();
-    private QwenConfig qwen = new QwenConfig();
     private OpeningConfig opening = new OpeningConfig();
     @Valid
     private ContextCompressionConfig contextCompression = new ContextCompressionConfig();
@@ -129,39 +128,6 @@ public class VoiceInterviewProperties {
         private int bitRate = 24000;
         private int channels = 1;
         private int chunkDuration = 2000; // 2 seconds
-    }
-
-    @Data
-    public static class QwenConfig {
-        private AsrConfig asr = new AsrConfig();
-        private QwenTtsConfig tts = new QwenTtsConfig();
-    }
-
-    @Data
-    public static class AsrConfig {
-        private String url = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime";
-        private String model = "qwen3-asr-flash-realtime";
-        private String apiKey;
-        private String language = "zh";
-        private String format = "pcm";
-        private int sampleRate = 16000;
-        private boolean enableTurnDetection = true;
-        private String turnDetectionType = "server_vad";
-        private float turnDetectionThreshold = 0.0f;
-        private int turnDetectionSilenceDurationMs = 1000;
-    }
-
-    @Data
-    public static class QwenTtsConfig {
-        private String model = "qwen3-tts-flash-realtime";
-        private String apiKey;
-        private String voice = "Cherry";
-        private String format = "pcm";
-        private int sampleRate = 24000;
-        private String mode = "commit";
-        private String languageType = "Chinese";
-        private float speechRate = 1.0f;
-        private int volume = 60;
     }
 
     @Data

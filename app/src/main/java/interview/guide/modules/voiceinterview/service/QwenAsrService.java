@@ -9,12 +9,13 @@ import com.alibaba.dashscope.audio.omni.OmniRealtimeTranscriptionParam;
 import com.alibaba.dashscope.exception.NoApiKeyException;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.log.ErrorLogSanitizer;
-import interview.guide.modules.voiceinterview.config.VoiceInterviewProperties;
+import interview.guide.modules.llmprovider.model.AsrConfig;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.util.Base64;
 import java.util.Collections;
@@ -51,47 +52,19 @@ import java.util.function.Consumer;
 @Service
 public class QwenAsrService {
 
-    // Runtime configuration values (loaded from VoiceInterviewProperties; setters kept for tests)
-    private String url;
+    private final LlmProviderRegistry llmProviderRegistry;
 
-    private String model;
-
-    private String apiKey;
-
-    private String language;
-
-    private String format;
-
-    private Integer sampleRate;
-
-    private Boolean enableTurnDetection;
-
-    private String turnDetectionType;
-
-    private Float turnDetectionThreshold;
-
-    private Integer turnDetectionSilenceDurationMs;
-
-    public QwenAsrService(VoiceInterviewProperties voiceInterviewProperties) {
-        applyAsrConfig(voiceInterviewProperties.getQwen().getAsr());
+    public QwenAsrService(LlmProviderRegistry llmProviderRegistry) {
+        this.llmProviderRegistry = llmProviderRegistry;
     }
 
-    public void reload(VoiceInterviewProperties voiceInterviewProperties) {
-        applyAsrConfig(voiceInterviewProperties.getQwen().getAsr());
-        log.info("QwenAsrService reloaded: model={}, url={}", model, url);
+    /** 每次建连时解析，用户在设置页改完立即生效，不需要重启或手动 reload。 */
+    private ActiveAsr resolveActiveAsr() {
+        LlmProviderRegistry.ResolvedConfig resolved = llmProviderRegistry.requireActive(ProviderKind.ASR);
+        return new ActiveAsr(resolved.apiKey(), (AsrConfig) resolved.config());
     }
 
-    private void applyAsrConfig(VoiceInterviewProperties.AsrConfig asr) {
-        this.url = asr.getUrl();
-        this.model = asr.getModel();
-        this.apiKey = asr.getApiKey();
-        this.language = asr.getLanguage();
-        this.format = asr.getFormat();
-        this.sampleRate = asr.getSampleRate();
-        this.enableTurnDetection = asr.isEnableTurnDetection();
-        this.turnDetectionType = asr.getTurnDetectionType();
-        this.turnDetectionThreshold = asr.getTurnDetectionThreshold();
-        this.turnDetectionSilenceDurationMs = asr.getTurnDetectionSilenceDurationMs();
+    private record ActiveAsr(String apiKey, AsrConfig config) {
     }
 
     /**
@@ -106,21 +79,6 @@ public class QwenAsrService {
 
     private Object lockForSession(String sessionId) {
         return sessionLocks.computeIfAbsent(sessionId, k -> new Object());
-    }
-
-    /**
-     * Initialize the ASR service.
-     * This method is automatically called by Spring after the service is constructed
-     * and all configuration values have been loaded from VoiceInterviewProperties.
-     *
-     * @throws IllegalStateException if apiKey is not configured
-     */
-    @PostConstruct
-    public void init() {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            throw new IllegalStateException("API key must be configured before initializing QwenAsrService");
-        }
-        log.info("QwenAsrService initialized with model: {}, url: {}", model, url);
     }
 
     /**
@@ -224,12 +182,16 @@ public class QwenAsrService {
             throw new IllegalStateException("Session already exists: " + sessionId);
         }
 
+        // 解析写在下方 try 之外：try 的兜底 catch 会把异常转成 onError，会让未配置的 7006 变成静默失败
+        ActiveAsr active = resolveActiveAsr();
+        AsrConfig asr = active.config();
+
         try {
             // Build OmniRealtimeParam with connection settings
             OmniRealtimeParam param = OmniRealtimeParam.builder()
-                    .model(model)
-                    .url(url)
-                    .apikey(apiKey)
+                    .model(asr.model())
+                    .url(asr.url())
+                    .apikey(active.apiKey())
                     .build();
 
             final AtomicReference<OmniRealtimeConversation> conversationRef = new AtomicReference<>();
@@ -276,16 +238,16 @@ public class QwenAsrService {
 
                     // Configure session with transcription parameters
                     OmniRealtimeTranscriptionParam transcriptionParam = new OmniRealtimeTranscriptionParam();
-                    transcriptionParam.setLanguage(language);
-                    transcriptionParam.setInputSampleRate(sampleRate);
-                    transcriptionParam.setInputAudioFormat(format);
+                    transcriptionParam.setLanguage(asr.language());
+                    transcriptionParam.setInputSampleRate(asr.sampleRate());
+                    transcriptionParam.setInputAudioFormat(asr.format());
 
                     OmniRealtimeConfig config = OmniRealtimeConfig.builder()
                             .modalities(Collections.singletonList(OmniRealtimeModality.TEXT))
-                            .enableTurnDetection(enableTurnDetection)
-                            .turnDetectionType(turnDetectionType)
-                            .turnDetectionThreshold(turnDetectionThreshold)
-                            .turnDetectionSilenceDurationMs(turnDetectionSilenceDurationMs)
+                            .enableTurnDetection(asr.enableTurnDetection())
+                            .turnDetectionType(asr.turnDetectionType())
+                            .turnDetectionThreshold(asr.turnDetectionThreshold())
+                            .turnDetectionSilenceDurationMs(asr.turnDetectionSilenceDurationMs())
                             .transcriptionConfig(transcriptionParam)
                             .build();
 
@@ -646,47 +608,5 @@ public class QwenAsrService {
         boolean awaitReady(long timeoutMs) throws InterruptedException {
             return readyLatch.await(timeoutMs, TimeUnit.MILLISECONDS);
         }
-    }
-
-    // Setter methods for configuration (used by Spring @Value injection or tests)
-
-    public void setUrl(String url) {
-        this.url = url;
-    }
-
-    public void setModel(String model) {
-        this.model = model;
-    }
-
-    public void setApiKey(String apiKey) {
-        this.apiKey = apiKey;
-    }
-
-    public void setLanguage(String language) {
-        this.language = language;
-    }
-
-    public void setFormat(String format) {
-        this.format = format;
-    }
-
-    public void setSampleRate(Integer sampleRate) {
-        this.sampleRate = sampleRate;
-    }
-
-    public void setEnableTurnDetection(Boolean enableTurnDetection) {
-        this.enableTurnDetection = enableTurnDetection;
-    }
-
-    public void setTurnDetectionType(String turnDetectionType) {
-        this.turnDetectionType = turnDetectionType;
-    }
-
-    public void setTurnDetectionThreshold(Float turnDetectionThreshold) {
-        this.turnDetectionThreshold = turnDetectionThreshold;
-    }
-
-    public void setTurnDetectionSilenceDurationMs(Integer turnDetectionSilenceDurationMs) {
-        this.turnDetectionSilenceDurationMs = turnDetectionSilenceDurationMs;
     }
 }
