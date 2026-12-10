@@ -21,9 +21,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 public abstract class AbstractStreamConsumer<T> {
 
-    /** 沿 cause 链判定不可重试的最大层数：JPA/驱动层异常链可能很深，无界遍历不安全。 */
-    private static final int MAX_NON_RETRYABLE_CAUSE_DEPTH = 5;
-
     private final RedisService redisService;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ExecutorService executorService;
@@ -159,23 +156,11 @@ public abstract class AbstractStreamConsumer<T> {
      * 重投也必然失败的错误。未配置 AI 服务属于此类：用户不在设置页补配置，
      * 重试多少次都是同一结果，还会在队列里空转数分钟。
      * Service 层常用 {@code BusinessException(外层码, 外层文案, cause)} 重包根因，
-     * 因此重包后的外层异常也要认：沿 cause 链有界查找 7006，而不是只看顶层。
+     * 因此重包后的外层异常也要认：沿 cause 链有界查找 7006，见
+     * {@link BusinessException#findInChain(Throwable, ErrorCode)}。
      */
     protected boolean isNonRetryable(Exception e) {
-        Throwable current = e;
-        for (int depth = 0; current != null && depth < MAX_NON_RETRYABLE_CAUSE_DEPTH; depth++) {
-            if (current instanceof BusinessException business
-                && ErrorCode.AI_NOT_CONFIGURED.getCode().equals(business.getCode())) {
-                return true;
-            }
-            Throwable cause = current.getCause();
-            // 自引用或回指起点的 cause 链会继续下去，有界判定优先保证不死循环
-            if (cause == current || cause == e) {
-                break;
-            }
-            current = cause;
-        }
-        return false;
+        return BusinessException.findInChain(e, ErrorCode.AI_NOT_CONFIGURED) != null;
     }
 
     /**

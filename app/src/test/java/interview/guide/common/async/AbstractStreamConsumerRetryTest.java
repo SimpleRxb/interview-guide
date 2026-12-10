@@ -209,6 +209,24 @@ class AbstractStreamConsumerRetryTest {
       assertThat(consumer.calls).contains("retryMessage:1");
       assertThat(consumer.calls).noneMatch(call -> call.startsWith("markFailed"));
     }
+
+    @Test
+    @DisplayName("简历分析形状的 2007 包裹 7006：端到端不重投、标记失败且有 ACK")
+    void resumeAnalysisWrappedAiNotConfiguredAcksAndFails() {
+      // ResumeGradingService 的重包形状：外层码 2007 + message「简历分析失败」，
+      // 与上面的 6006 用例形状不同（外层码、message 都不同），两条都保留
+      BusinessException wrapped = new BusinessException(
+          ErrorCode.RESUME_ANALYSIS_FAILED, "简历分析失败",
+          new BusinessException(ErrorCode.AI_NOT_CONFIGURED, AI_NOT_CONFIGURED_MESSAGE));
+      RecordingConsumer consumer = new RecordingConsumer(redisService, wrapped);
+
+      consumer.processMessage(StreamMessageId.NEVER_DELIVERED, data(0));
+
+      assertThat(consumer.calls).noneMatch(call -> call.startsWith("retryMessage"));
+      assertThat(consumer.calls).anyMatch(call -> call.startsWith("markFailed"));
+      Mockito.verify(redisService).streamAck("test-stream", "test-group",
+          StreamMessageId.NEVER_DELIVERED);
+    }
   }
 
   @Nested

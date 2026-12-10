@@ -128,6 +128,13 @@ public class ResumeGradingService {
             return result;
             
         } catch (Exception e) {
+            BusinessException notConfigured =
+                BusinessException.findInChain(e, ErrorCode.AI_NOT_CONFIGURED);
+            if (notConfigured != null) {
+                // 未配置不是"暂时不可用"：重投/重试永远同一结果，
+                // 也不能让用户看到一份 0 分的假报告。交给消费者标记失败并给出去设置页的文案。
+                throw notConfigured;
+            }
             log.error("简历分析失败: {}", ErrorLogSanitizer.summarize(e),
                 ErrorLogSanitizer.forLogging(e));
             return createErrorResponse(resumeText, e.getClass().getSimpleName());
