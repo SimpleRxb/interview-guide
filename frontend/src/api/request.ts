@@ -160,7 +160,7 @@ instance.interceptors.response.use(
       const message = status === 403
         ? '请求被服务端拒绝（403），请检查访问权限或跨域配置'
         : `请求失败（HTTP ${status}），请稍后重试`;
-      return Promise.reject(new Error(message));
+      return Promise.reject(new ApiError(message));
     }
 
     // 没有响应的情况：真正的网络错误或连接被重置
@@ -175,11 +175,11 @@ instance.interceptors.response.use(
     if (isUpload) {
       // 文件上传失败且没有响应，可能是网络超时或连接中断
       // 不直接假设是文件大小问题，返回更通用的错误信息
-      return Promise.reject(new Error('上传失败，可能是网络超时或连接中断，请重试'));
+      return Promise.reject(new ApiError('上传失败，可能是网络超时或连接中断，请重试'));
     }
 
     // 其他网络错误
-    return Promise.reject(new Error('网络连接失败，请检查网络'));
+    return Promise.reject(new ApiError('网络连接失败，请检查网络'));
   }
 );
 

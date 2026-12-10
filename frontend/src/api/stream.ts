@@ -55,7 +55,7 @@ async function createHttpError(response: Response): Promise<Error> {
   const payload = await readResponsePayload(response);
   const result = await parseResultPayload(payload);
   if (result) {
-    return new Error(result.message || `请求失败 (${response.status})`);
+    return getResultError(result) ?? new Error(result.message || `请求失败 (${response.status})`);
   }
 
   if (typeof payload === 'string' && payload.trim()) {
