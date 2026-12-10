@@ -292,7 +292,10 @@ cd interview-guide
 
 ### 2. 配置环境变量
 
-推荐复制 `.env.example` 为 `.env`，后端 `bootRun` 会自动读取根目录 `.env`。最少需要填写 `AI_BAILIAN_API_KEY`，用于 DashScope 文本模型、ASR 和 TTS：
+推荐复制 `.env.example` 为 `.env`，后端 `bootRun` 会自动读取根目录 `.env`。**启动不需要任何 AI key**：
+`.env` 里只有 `APP_AI_CONFIG_ENCRYPTION_KEY`（接入点 API Key 的落库加密密钥）是硬要求。
+起来之后在设置页按对话 / 向量 / 语音识别 / 语音合成四类分别录入接入点并启用，`AI_BAILIAN_API_KEY`
+这类环境变量已不再是配置来源：
 
 ```bash
 cp .env.example .env
@@ -397,7 +400,7 @@ Docker Compose 编排了 6 个服务：PostgreSQL（pgvector）、Redis、MinIO�
 
 在项目根目录下执行：
 
-`.env.example` 中的 PostgreSQL、Redis、MinIO 已与 `docker-compose.yml` 对齐（数据库用户 `postgres` / 密码 `password`，MinIO `minioadmin` / `minioadmin`）。复制为 `.env` 后主要填写 `AI_BAILIAN_API_KEY`；若你曾在旧版本中使用过不同的库密码或对象存储密钥，请同步修改 `.env`，必要时重建 Postgres 卷以免旧数据与密码不一致。
+`.env.example` 中的 PostgreSQL、Redis、MinIO 已与 `docker-compose.yml` 对齐（数据库用户 `postgres` / 密码 `password`，MinIO `minioadmin` / `minioadmin`）。复制为 `.env` 后只需保证 `APP_AI_CONFIG_ENCRYPTION_KEY` 有值，**不需要填任何 AI key**；模型接入点在设置页按四类模型分别配置。若你曾在旧版本中使用过不同的库密码或对象存储密钥，请同步修改 `.env`，必要时重建 Postgres 卷以免旧数据与密码不一致。
 
 ```bash
 # 1. 复制环境变量配置文件
@@ -405,7 +408,8 @@ cp .env.example .env
 
 # 2. 编辑 .env 文件，填入 AI 配置
 # vim .env
-# 必填：AI_BAILIAN_API_KEY=your_key_here
+# 启动硬要求（唯一必填）：APP_AI_CONFIG_ENCRYPTION_KEY=你的加密密钥
+# AI key 不填：起来后在设置页按对话/向量/语音识别/语音合成录入接入点
 # 必填：APP_AI_CONFIG_ENCRYPTION_KEY=your_random_long_secret
 # 可选：AI_MODEL=qwen3.5-flash   # 默认值为 qwen3.5-flash
 # 也可以在设置页维护 DashScope、Kimi、DeepSeek、GLM、LM Studio 等 Provider
@@ -418,7 +422,7 @@ cp .env.example .env
 docker-compose up -d --build
 ```
 
-> **仅启动依赖服务**：如果只想本地开发调试（用 `./gradlew :app:bootRun` 启动后端），可以只启动基础设施：`docker compose up -d postgres redis minio createbuckets`。将 `.env.example` 复制为 `.env` 并填写 `AI_BAILIAN_API_KEY` 即可，默认账号与 `docker-compose.yml` 一致；Bucket 会由初始化任务或应用启动检查自动创建。
+> **仅启动依赖服务**：如果只想本地开发调试（用 `./gradlew :app:bootRun` 启动后端），可以只启动基础设施：`docker compose up -d postgres redis minio createbuckets`。将 `.env.example` 复制为 `.env` 并确保 `APP_AI_CONFIG_ENCRYPTION_KEY` 有值即可（AI key 启动不需要），默认账号与 `docker-compose.yml` 一致；Bucket 会由初始化任务或应用启动检查自动创建。
 
 ### 3. 服务访问
 
@@ -555,7 +559,7 @@ docker compose -f docker-compose.dev.yml up -d --force-recreate postgres redis
 
 ### Q: 语音面试无法识别或没有声音？
 
-语音面试的 ASR/TTS 默认也使用 `AI_BAILIAN_API_KEY`。请检查浏览器麦克风权限、后端日志中的 DashScope WebSocket 连接状态，以及设置页里的 ASR/TTS 测试结果。无耳机时可能触发回声录入，建议先使用手动提交模式或佩戴耳机测试。
+语音面试的 ASR/TTS 与其他模型一样，在设置页按「语音识别 / 语音合成」两类分别录入接入点并启用。请检查浏览器麦克风权限、后端日志中的 DashScope WebSocket 连接状态，以及设置页里的 ASR/TTS 测试结果。无耳机时可能触发回声录入，建议先使用手动提交模式或佩戴耳机测试。
 
 ### Q: 简历分析一直显示"分析中"？
 

@@ -59,6 +59,7 @@ docker compose -f docker-compose.dev.yml up -d
 ## AI And Async Rules
 
 - 获取聊天模型统一走 `LlmProviderRegistry` 的无参方法（`getChatClient` / `getPlainChatClient` / `getVoiceChatClient`），由 `llm_active_binding` 激活指针决定用哪个接入点。
+- 向量走 `getEmbeddingModel()`；语音识别/语音合成不经过 registry 的客户端缓存，由 `QwenAsrService` / `QwenTtsService` 在每次建连时取 `requireActive(ASR|TTS)`，配置真相同样是 `llm_provider_config` + `llm_active_binding`，不读 `application.yml`。
 - 结构化输出统一走 `StructuredOutputInvoker`，不要在业务代码里复制重试逻辑。
 - Prompt 模板放在 `resources/prompts/`，使用 StringTemplate `.st`。
 - LLM、S3、外部 HTTP 调用不得放在数据库事务内。
