@@ -564,7 +564,6 @@ export default function VoiceInterviewPage() {
       setError(errorMessage);
       setConnectionStatus('disconnected');
       setIsAsrReady(false);
-      alert('创建会话失败：' + errorMessage);
     }
   }, [connectWithHandlers]);
 
