@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import Layout from './components/Layout';
+import ToastHost from './components/Toast';
 import { useEffect, useState, Suspense, lazy } from 'react';
 import { historyApi, type InterviewDetail } from './api/history';
 import type { Difficulty } from './components/UnifiedInterviewModal';
@@ -250,6 +251,8 @@ function App() {
 
         </Routes>
       </Suspense>
+      {/* 全局提示：挂在 BrowserRouter 内层，useNavigate 才可用 */}
+      <ToastHost />
     </BrowserRouter>
   );
 }

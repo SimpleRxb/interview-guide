@@ -1,8 +1,15 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
+import { ApiError, isNotConfigured } from './apiError';
+import { toastBus } from '../utils/toastBus';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
     skipResultTransform?: boolean;
+    /**
+     * 本次请求需要的 AI 接入点类型（CHAT / EMBEDDING / ASR / TTS）。
+     * 只给前端用来决定 7006 提示跳哪个设置页锚点，后端不消费，因此不上请求头。
+     */
+    aiKind?: string;
   }
 }
 
@@ -125,8 +132,15 @@ instance.interceptors.response.use(
         response.data = result.data;
         return response;
       }
-      // 失败：直接抛出 message
-      return Promise.reject(new Error(result.message || '请求失败'));
+      // 失败：抛出带业务 code 的 ApiError，保留 message 兜底
+      const error = new ApiError(result.message || '请求失败', result.code);
+      if (isNotConfigured(error)) {
+        // 未配置属于"必须去设置页"的错误，统一在这里冒泡，
+        // 页面不必各自 try/catch 再拼一遍提示。
+        // aiKind 由调用点在 axios config 上给出，缺省按 CHAT 兜底。
+        toastBus.notConfigured(response.config.aiKind ?? 'CHAT', error.message);
+      }
+      return Promise.reject(error);
     }
     
     // 非 Result 格式，直接返回

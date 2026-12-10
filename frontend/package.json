@@ -15,6 +15,7 @@
     "test:interview-capacity": "node --test src/components/knowledgebaseInterview/interviewCapacity.test.ts",
     "test:interview-entry": "node --test src/pages/interviewEntry.test.ts",
     "test:batch-upload": "node --test src/utils/batchUpload.test.ts",
+    "test:api-error": "node --test src/api/apiError.test.ts",
     "test:e2e:batch-upload": "playwright test e2e/knowledgebase-upload.spec.ts e2e/resume-upload.spec.ts e2e/upload-proxy.spec.ts"
   },
   "dependencies": {
