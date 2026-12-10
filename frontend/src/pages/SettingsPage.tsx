@@ -27,8 +27,11 @@ export default function SettingsPage() {
   const [vendors, setVendors] = useState<VendorTemplate[]>([]);
   const [modal, setModal] = useState<{ kind: ProviderKind; editing: ProviderItem | null } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ProviderItem | null>(null);
+  const [pendingDeactivate, setPendingDeactivate] = useState<{ kind: ProviderKind; item: ProviderItem } | null>(null);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const [testingId, setTestingId] = useState<number | null>(null);
+  const [activatingId, setActivatingId] = useState<number | 'all' | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
 
   // 只接受四种合法类型：?kind=bogus 时不高亮、不滚动，比渲染出 "undefined服务" 好
@@ -50,19 +53,46 @@ export default function SettingsPage() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  // 依赖加 loading：零行库上 configs.length 恒为 0 不再变化，等 loading 落位后才滚得到锚点
   useEffect(() => {
-    if (!focusKind) return;
+    if (loading || !focusKind) return;
     document.getElementById(`group-${focusKind.toLowerCase()}`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [focusKind, configs.length]);
+  }, [focusKind, loading, configs.length]);
 
-  const handleActivate = async (kind: ProviderKind, id: number | null) => {
+  const handleActivate = async (kind: ProviderKind, id: number | null): Promise<boolean> => {
+    // in-flight 守卫：连点会重复打后端，返回 false 让调用方（停用确认框）保持现场
+    if (activatingId !== null) return false;
+    setActivatingId(id ?? 'all');
     try {
       await activateProvider({ kind, id });
       await Promise.all([loadData(), refresh()]);
       toastBus.success(id ? `${KIND_LABELS[kind]}服务已启用` : `已停用${KIND_LABELS[kind]}服务`);
+      return true;
     } catch (error) {
       setPageError(error instanceof Error ? error.message : '操作失败');
+      return false;
+    } finally {
+      setActivatingId(null);
+    }
+  };
+
+  // 停用（id 为 null）会把整类立刻打成未配置，需要确认；启用某条正常项仍然一键
+  const handleGroupActivate = (kind: ProviderKind, id: number | null) => {
+    if (id === null) {
+      const active = configs.find((item) => item.kind === kind && item.active);
+      if (active) {
+        setPendingDeactivate({ kind, item: active });
+        return;
+      }
+    }
+    void handleActivate(kind, id);
+  };
+
+  const handleConfirmDeactivate = async () => {
+    if (!pendingDeactivate) return;
+    if (await handleActivate(pendingDeactivate.kind, null)) {
+      setPendingDeactivate(null);
     }
   };
 
@@ -82,6 +112,9 @@ export default function SettingsPage() {
   };
 
   const handleTest = async (item: ProviderItem) => {
+    // 连通性测试是真出站 HTTP（服务端还有重试环），一次只允许在飞一条
+    if (testingId !== null) return;
+    setTestingId(item.id);
     try {
       const result = await testProviderConfig(item.id, item.kind);
       if (result.success) {
@@ -91,6 +124,8 @@ export default function SettingsPage() {
       }
     } catch (error) {
       setPageError(error instanceof Error ? error.message : '连接测试失败');
+    } finally {
+      setTestingId(null);
     }
   };
 
@@ -173,10 +208,12 @@ export default function SettingsPage() {
                 <ProviderGroup
                   kind={kind}
                   items={configs.filter((item) => item.kind === kind)}
-                  onActivate={handleActivate}
+                  onActivate={handleGroupActivate}
                   onEdit={(item) => setModal({ kind, editing: item })}
                   onDelete={setPendingDelete}
                   onTest={handleTest}
+                  testingId={testingId}
+                  activatingId={activatingId}
                 />
                 <button
                   type="button"
@@ -203,6 +240,70 @@ export default function SettingsPage() {
           onClose={() => setModal(null)}
         />
       )}
+
+      {/* 停用确认：与删除框同款内联确认，防止误点启用徽标把整类立刻打成未配置 */}
+      <AnimatePresence>
+        {pendingDeactivate && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setPendingDeactivate(null)}
+              className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50"
+            />
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 20 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 20 }}
+                onClick={(e) => e.stopPropagation()}
+                className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-6"
+              >
+                <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-4">
+                  停用{KIND_LABELS[pendingDeactivate.kind]}服务
+                </h3>
+                <p className="text-slate-600 dark:text-slate-300 mb-6">
+                  确定要停用当前启用的接入点 &ldquo;{pendingDeactivate.item.name}&rdquo; 吗？
+                  停用后{KIND_LABELS[pendingDeactivate.kind]}服务会立刻回到未配置状态，相关功能会提示先去设置。
+                </p>
+                <div className="flex gap-3 justify-end">
+                  <motion.button
+                    onClick={() => setPendingDeactivate(null)}
+                    disabled={activatingId === 'all'}
+                    className="px-5 py-2.5 border border-slate-200 dark:border-slate-600
+                      text-slate-600 dark:text-slate-300 rounded-xl font-medium text-sm
+                      hover:bg-slate-50 dark:hover:bg-slate-700 transition-all
+                      disabled:opacity-50 disabled:cursor-not-allowed"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.98 }}
+                  >
+                    取消
+                  </motion.button>
+                  <motion.button
+                    onClick={handleConfirmDeactivate}
+                    disabled={activatingId === 'all'}
+                    className="px-5 py-2.5 text-white rounded-xl font-semibold text-sm
+                      bg-slate-900 dark:bg-primary-600 transition-all
+                      disabled:opacity-50 disabled:cursor-not-allowed"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.98 }}
+                  >
+                    {activatingId === 'all' ? (
+                      <span className="flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        停用中...
+                      </span>
+                    ) : (
+                      '确定停用'
+                    )}
+                  </motion.button>
+                </div>
+              </motion.div>
+            </div>
+          </>
+        )}
+      </AnimatePresence>
 
       {/* Delete confirmation dialog */}
       <AnimatePresence>

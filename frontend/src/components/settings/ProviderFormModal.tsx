@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import type { ProviderItem, ProviderKind, SaveProviderRequest, VendorTemplate } from '../../types/llmProvider';
 import { KIND_LABELS } from '../../pages/aiStatus';
 
@@ -85,24 +85,48 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? '');
   const [apiKey, setApiKey] = useState('');
   const [fields, setFields] = useState<Record<string, string>>(() => initialFields(kind, editing));
+  const [showApiKey, setShowApiKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // 上一次生效的厂商模板：用于区分"字段还是模板自动填入的值"还是"运维手改过的值"
+  const [prevTemplate, setPrevTemplate] = useState<VendorTemplate | null>(null);
 
   const template = vendors.find((vendor) => vendor.code === provider);
 
   // 换厂商时预填该厂商的默认地址与模型，用户已手工改过的地址不覆盖
   useEffect(() => {
     if (!template) return;
-    setBaseUrl((current) => (editing ? current : current || template.defaultBaseUrl));
-    setFields((current) => {
-      const model = template.defaultModels?.[kind];
-      return model && !current.model ? { ...current, model } : current;
-    });
-  }, [provider, kind, template, editing]);
+    const model = template.defaultModels?.[kind];
+    if (editing) {
+      // 编辑态厂商已锁死、后端不收 provider：只补空字段，绝不用新模板覆盖既有值
+      setFields((current) => (model && !current.model ? { ...current, model } : current));
+      return;
+    }
+    setBaseUrl((current) => (
+      !current || current === prevTemplate?.defaultBaseUrl ? template.defaultBaseUrl : current
+    ));
+    setFields((current) => (
+      model && (!current.model || current.model === prevTemplate?.defaultModels?.[kind])
+        ? { ...current, model }
+        : current
+    ));
+    setPrevTemplate(template);
+  }, [provider, kind, template, editing, prevTemplate]);
+
+  // Esc 关闭与遮罩点击同规则：保存进行中不允许关闭弹窗
+  useEffect(() => {
+    if (saving) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [saving, onClose]);
 
   const submit = async () => {
     const config: Record<string, unknown> = {};
-    FIELDS[kind].forEach(({ key, type }) => {
+    const invalidNumbers: string[] = [];
+    FIELDS[kind].forEach(({ key, label, type }) => {
       const raw = fields[key]?.trim() ?? '';
       if (type === 'boolean') {
         // 布尔字段"没勾"是有效值，必须始终入键，否则后端读到 null
@@ -111,8 +135,22 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
       }
       // 文本/数字留空表示不提交该键，交给后端逐字段校验并给出缺失清单
       if (!raw) return;
-      config[key] = type === 'number' ? Number(raw) : raw;
+      if (type === 'number') {
+        const value = Number(raw);
+        // NaN 序列化后会变成 null，后端只会报"缺少必填字段"，方向误导；在这里就地拦下
+        if (!Number.isFinite(value)) {
+          invalidNumbers.push(label);
+          return;
+        }
+        config[key] = value;
+        return;
+      }
+      config[key] = raw;
     });
+    if (invalidNumbers.length > 0) {
+      setFormError(`${invalidNumbers.join('、')} 不是有效数字，请重新填写`);
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -128,18 +166,25 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+      onClick={() => { if (!saving) onClose(); }}>
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl
-        dark:bg-slate-800">
+        dark:bg-slate-800"
+        onClick={(e) => e.stopPropagation()}>
         <h2 className="mb-4 text-lg font-semibold text-slate-800 dark:text-white">
           {editing ? '编辑' : '新建'}{KIND_LABELS[kind]}接入点
         </h2>
 
         <div className="space-y-3">
+          {/* 编辑态后端 updateConfig 不收 provider，但下拉对 Base URL 的副作用还在，
+              放任可改会写出 provider 与 baseUrl 自相矛盾的行，所以整只锁死 */}
           <select
             aria-label="厂商"
-            className={INPUT_CLASS}
+            className={`${INPUT_CLASS} ${editing
+              ? 'cursor-not-allowed bg-slate-50 text-slate-500 dark:bg-slate-700/50 dark:text-slate-400'
+              : ''}`}
             value={provider}
+            disabled={!!editing}
             onChange={(event) => setProvider(event.target.value)}
           >
             {supported.map((vendor) => (
@@ -147,14 +192,23 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
             ))}
           </select>
 
-          <input className={INPUT_CLASS}
+          <input className={INPUT_CLASS} aria-label="名称"
             placeholder="名称（同类型内唯一）" value={name} onChange={(e) => setName(e.target.value)} />
-          <input className={INPUT_CLASS}
+          <input className={INPUT_CLASS} aria-label="Base URL"
             placeholder="Base URL" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-          <input className={INPUT_CLASS}
-            type="password"
-            placeholder={template?.requiresApiKey ? 'API Key' : 'API Key（本地推理可留空）'}
-            value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+          <div className="relative">
+            <input className={`${INPUT_CLASS} pr-10`} aria-label="API Key"
+              type={showApiKey ? 'text' : 'password'}
+              placeholder={template?.requiresApiKey ? 'API Key' : 'API Key（本地推理可留空）'}
+              value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+            <button type="button"
+              aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+              onClick={() => setShowApiKey((v) => !v)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400
+                hover:text-slate-600 dark:hover:text-slate-300">
+              {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
 
           {FIELDS[kind].map((field) => field.type === 'boolean' ? (
             <label key={field.key}
@@ -176,11 +230,16 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
               <input className={`${INPUT_CLASS} ${field.readOnly
                 ? 'cursor-not-allowed bg-slate-50 text-slate-500 dark:bg-slate-700/50 dark:text-slate-400'
                 : ''}`}
+                aria-label={field.label}
                 placeholder={field.label} type={field.type === 'number' ? 'number' : 'text'}
                 readOnly={field.readOnly} disabled={field.readOnly} value={fields[field.key]}
                 onChange={(e) => setFields((current) => ({ ...current, [field.key]: e.target.value }))} />
               {field.hint && (
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{field.hint}</p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {field.hint}
+                  {editing && String(editing.config.format) !== 'pcm'
+                    && '；保存会将 format/sampleRate 规范化为 pcm / 24000'}
+                </p>
               )}
             </div>
           ))}
