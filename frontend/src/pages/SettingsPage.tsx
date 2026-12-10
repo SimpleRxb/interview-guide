@@ -82,6 +82,8 @@ export default function SettingsPage() {
     if (id === null) {
       const active = configs.find((item) => item.kind === kind && item.active);
       if (active) {
+        // 确认框内联展示的是 pageError，开框前必须清掉上一次的失败，否则旧文案会被误读成本次操作的结果
+        setPageError(null);
         setPendingDeactivate({ kind, item: active });
         return;
       }
@@ -210,7 +212,10 @@ export default function SettingsPage() {
                   items={configs.filter((item) => item.kind === kind)}
                   onActivate={handleGroupActivate}
                   onEdit={(item) => setModal({ kind, editing: item })}
-                  onDelete={setPendingDelete}
+                  onDelete={(item) => {
+                    setPageError(null);
+                    setPendingDelete(item);
+                  }}
                   onTest={handleTest}
                   testingId={testingId}
                   activatingId={activatingId}
