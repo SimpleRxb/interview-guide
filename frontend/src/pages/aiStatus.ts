@@ -5,7 +5,7 @@ import type { AiStatus, KindStatus, ProviderKind } from '../types/llmProvider.ts
 export const KIND_LABELS: Record<ProviderKind, string> = PROVIDER_KIND_LABELS;
 
 const ACTIONS: Record<ProviderKind, string> = {
-  CHAT: '简历分析与出题无法进行',
+  CHAT: '分析、出题与面试无法进行',
   EMBEDDING: '上传的文档无法向量化',
   ASR: '语音面试无法收音',
   TTS: '语音面试无法播报',

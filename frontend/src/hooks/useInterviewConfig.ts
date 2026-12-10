@@ -94,7 +94,7 @@ export function useInterviewConfig(options?: {
 
   const handleParseJd = async () => {
     if (!customJdText || customJdText.length < MIN_JD_LENGTH) {
-      alert(`JD 内容太少（至少 ${MIN_JD_LENGTH} 字），请补充后重试`);
+      setJdParseError(`JD 内容太少（至少 ${MIN_JD_LENGTH} 字），请补充后重试`);
       return;
     }
     setParsingJd(true);
@@ -113,6 +113,10 @@ export function useInterviewConfig(options?: {
       setParsingJd(false);
     }
   };
+
+  useEffect(() => {
+    setJdParseError('');
+  }, [customJdText]);
 
   useEffect(() => {
     if (autoLoad) {

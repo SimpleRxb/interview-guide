@@ -43,7 +43,7 @@ export default function BatchUploadPage({
         </p>
       </div>
 
-      {aiNeeds && <AiStatusBanner needs={aiNeeds} />}
+      {aiNeeds !== undefined && <AiStatusBanner needs={aiNeeds} />}
 
       <BatchUploadDropzone
         entityLabel={entityLabel}
