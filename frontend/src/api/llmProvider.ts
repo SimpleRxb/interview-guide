@@ -1,58 +1,49 @@
 import request from './request';
 import type {
+  ActivateRequest,
+  AiStatus,
   ProviderItem,
-  CreateProviderRequest,
-  UpdateProviderRequest,
+  ProviderKind,
   ProviderTestResult,
-  DefaultProvider,
-  AsrConfig,
-  TtsConfig,
-  AsrConfigRequest,
-  TtsConfigRequest,
+  SaveProviderRequest,
+  UpdateProviderRequest,
+  VendorTemplate,
 } from '../types/llmProvider';
 
-export const llmProviderApi = {
-  list: () => request.get<ProviderItem[]>('/api/llm-provider/list'),
+/**
+ * 让拦截器知道这次调用依赖哪个模型类型，未配置时提示能跳到正确的设置锚点。
+ * 走 axios config 而不是请求头：后端不消费这个值，也不必为它放宽 CORS。
+ */
+function kindConfig(kind: ProviderKind) {
+  return { aiKind: kind } as const;
+}
 
-  get: (id: string) => request.get<ProviderItem>(`/api/llm-provider/${id}`),
+export const listProviderConfigs = (kind?: ProviderKind) =>
+  request.get<ProviderItem[]>('/api/llm-provider/configs', { params: kind ? { kind } : {} });
 
-  create: (data: CreateProviderRequest) =>
-    request.post<void>('/api/llm-provider', data),
+export const getProviderConfig = (id: number) =>
+  request.get<ProviderItem>(`/api/llm-provider/configs/${id}`);
 
-  update: (id: string, data: UpdateProviderRequest) =>
-    request.put<void>(`/api/llm-provider/${id}`, data),
+export const createProviderConfig = (payload: SaveProviderRequest) =>
+  request.post<number>('/api/llm-provider/configs', payload, kindConfig(payload.kind));
 
-  delete: (id: string) =>
-    request.delete<void>(`/api/llm-provider/${id}`),
+/** 后端语义：payload 里省略的字段表示不改，apiKey 传空串表示清除已保存的 key。 */
+export const updateProviderConfig = (id: number, payload: UpdateProviderRequest, kind: ProviderKind) =>
+  request.put<void>(`/api/llm-provider/configs/${id}`, payload, kindConfig(kind));
 
-  test: (id: string) =>
-    request.post<ProviderTestResult>(`/api/llm-provider/${id}/test`),
+export const deleteProviderConfig = (id: number) =>
+  request.delete<void>(`/api/llm-provider/configs/${id}`);
 
-  reload: () =>
-    request.post<void>('/api/llm-provider/reload'),
+/** payload.id 为 null 表示取消该类型的启用。 */
+export const activateProvider = (payload: ActivateRequest) =>
+  request.put<void>('/api/llm-provider/active', payload, kindConfig(payload.kind));
 
-  getDefaultProvider: () =>
-    request.get<DefaultProvider>('/api/llm-provider/default-provider'),
+/** 后端只收路径变量，没有请求体，body 位必须留 undefined 才能带上 config。 */
+export const testProviderConfig = (id: number, kind: ProviderKind) =>
+  request.post<ProviderTestResult>(`/api/llm-provider/configs/${id}/test`, undefined, kindConfig(kind));
 
-  updateDefaultProvider: (data: DefaultProvider) =>
-    request.put<void>('/api/llm-provider/default-provider', data),
+export const fetchAiStatus = () =>
+  request.get<AiStatus>('/api/llm-provider/status');
 
-  updateDefaultEmbeddingProvider: (data: DefaultProvider) =>
-    request.put<void>('/api/llm-provider/default-embedding-provider', data),
-
-  // Voice ASR/TTS Config
-  getAsrConfig: () =>
-    request.get<AsrConfig>('/api/llm-provider/voice/asr'),
-
-  updateAsrConfig: (data: AsrConfigRequest) =>
-    request.put<void>('/api/llm-provider/voice/asr', data),
-
-  getTtsConfig: () =>
-    request.get<TtsConfig>('/api/llm-provider/voice/tts'),
-
-  updateTtsConfig: (data: TtsConfigRequest) =>
-    request.put<void>('/api/llm-provider/voice/tts', data),
-
-  testAsr: () =>
-    request.post<ProviderTestResult>('/api/llm-provider/voice/asr/test'),
-};
+export const fetchVendorCatalog = () =>
+  request.get<VendorTemplate[]>('/api/llm-provider/catalog');

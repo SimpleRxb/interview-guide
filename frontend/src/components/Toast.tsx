@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { toastBus, type ToastPayload } from '../utils/toastBus';
@@ -11,24 +11,48 @@ const TONE_CLASSES = {
 } as const;
 
 const TOAST_DISMISS_MS = 5000;
+/** 同屏上限：批量失败时宁可丢最旧的，也不要堆出一屏红。 */
+const MAX_VISIBLE_TOASTS = 4;
+
+type ToastItem = ToastPayload & { id: number };
 
 export default function ToastHost() {
-  const [toasts, setToasts] = useState<(ToastPayload & { id: number })[]>([]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const navigate = useNavigate();
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
 
   useEffect(() => {
     let nextId = 0;
-    return toastBus.subscribe((payload) => {
+    const unsubscribe = toastBus.subscribe((payload) => {
       const id = nextId++;
-      setToasts((current) => [...current, { ...payload, id }]);
-      setTimeout(() => setToasts((current) => current.filter((item) => item.id !== id)), TOAST_DISMISS_MS);
+      setToasts((current) => [...current, { ...payload, id }].slice(-MAX_VISIBLE_TOASTS));
+      timers.current.set(id, setTimeout(
+        () => setToasts((current) => current.filter((item) => item.id !== id)),
+        TOAST_DISMISS_MS,
+      ));
     });
+    return () => {
+      unsubscribe();
+      timers.current.forEach((timer) => clearTimeout(timer));
+      timers.current.clear();
+    };
   }, []);
+
+  // 已经离开列表的 toast（自动消失或手动关闭）立刻撤掉计时器，免得 5s 后再触发一次无谓的重渲染。
+  useEffect(() => {
+    const visible = new Set(toasts.map((toast) => toast.id));
+    timers.current.forEach((timer, id) => {
+      if (!visible.has(id)) {
+        clearTimeout(timer);
+        timers.current.delete(id);
+      }
+    });
+  }, [toasts]);
 
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-4 right-4 z-[100] flex flex-col gap-2">
+    <div className="fixed top-4 right-4 z-[100] flex flex-col gap-2" aria-live="polite">
       {toasts.map((toast) => {
         const Icon = ICONS[toast.tone];
         const action = toast.action;

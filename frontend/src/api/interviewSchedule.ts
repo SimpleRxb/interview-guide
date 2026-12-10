@@ -12,7 +12,9 @@ import type {
 export const interviewScheduleApi = {
   parse: async (rawText: string, source?: 'feishu' | 'tencent' | 'zoom' | 'other'): Promise<ParseResponse> => {
     const payload: ParseRequest = { rawText, source };
-    return await request.post<ParseResponse>('/api/interview-schedule/parse', payload);
+    return await request.post<ParseResponse>('/api/interview-schedule/parse', payload, {
+      aiKind: 'CHAT',
+    });
   },
 
   create: async (data: CreateInterviewRequest): Promise<InterviewSchedule> => {

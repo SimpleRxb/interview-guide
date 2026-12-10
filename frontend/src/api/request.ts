@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
-import { ApiError, isNotConfigured } from './apiError';
-import { toastBus } from '../utils/toastBus';
+import { ApiError } from './apiError';
+import { handleFailure } from './failure';
+import type { ProviderKind } from '../types/llmProvider';
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -8,8 +9,9 @@ declare module 'axios' {
     /**
      * 本次请求需要的 AI 接入点类型（CHAT / EMBEDDING / ASR / TTS）。
      * 只给前端用来决定 7006 提示跳哪个设置页锚点，后端不消费，因此不上请求头。
+     * 多 kind 端点不要钉死某个值——后端按声明顺序报第一个缺失项，前端静态猜不到。
      */
-    aiKind?: string;
+    aiKind?: ProviderKind;
   }
 }
 
@@ -46,7 +48,7 @@ export function getResultError(value: unknown): Error | null {
   if (!isResult(value) || value.code === SUCCESS_CODE) {
     return null;
   }
-  return new Error(value.message || '请求失败');
+  return new ApiError(value.message || '请求失败', value.code);
 }
 
 function parseResultText(text: string): Result | null {
@@ -93,12 +95,12 @@ export async function resolveBlobDownload(blob: Blob): Promise<Blob> {
   }
 
   if (result.code !== SUCCESS_CODE) {
-    throw new Error(result.message || '文件下载失败');
+    throw new ApiError(result.message || '文件下载失败', result.code);
   }
 
-  throw new Error(result.message && result.message !== 'success'
+  throw new ApiError(result.message && result.message !== 'success'
     ? result.message
-    : '文件下载失败：服务端未返回文件内容');
+    : '文件下载失败：服务端未返回文件内容', result.code);
 }
 
 async function getErrorFromResponseData(data: unknown): Promise<Error | null> {
@@ -107,7 +109,7 @@ async function getErrorFromResponseData(data: unknown): Promise<Error | null> {
     return null;
   }
 
-  return new Error(result.message || '请求失败');
+  return new ApiError(result.message || '请求失败', result.code);
 }
 
 /**
@@ -132,15 +134,8 @@ instance.interceptors.response.use(
         response.data = result.data;
         return response;
       }
-      // 失败：抛出带业务 code 的 ApiError，保留 message 兜底
-      const error = new ApiError(result.message || '请求失败', result.code);
-      if (isNotConfigured(error)) {
-        // 未配置属于"必须去设置页"的错误，统一在这里冒泡，
-        // 页面不必各自 try/catch 再拼一遍提示。
-        // aiKind 由调用点在 axios config 上给出，缺省按 CHAT 兜底。
-        toastBus.notConfigured(response.config.aiKind ?? 'CHAT', error.message);
-      }
-      return Promise.reject(error);
+      // 失败：抛出带业务 code 的 ApiError，保留 message 兜底；7006 的 toast 出口在 handleFailure 里。
+      return Promise.reject(handleFailure(result, response.config));
     }
     
     // 非 Result 格式，直接返回

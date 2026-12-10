@@ -8,7 +8,7 @@ export const resumeApi = {
   async uploadAndAnalyze(file: File): Promise<UploadResponse> {
     const formData = new FormData();
     formData.append('file', file);
-    return request.upload<UploadResponse>('/api/resumes/upload', formData);
+    return request.upload<UploadResponse>('/api/resumes/upload', formData, { aiKind: 'CHAT' });
   },
 
   /**

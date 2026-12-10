@@ -39,6 +39,7 @@ export const interviewApi = {
   async createSession(req: CreateInterviewRequest): Promise<InterviewSession> {
     return request.post<InterviewSession>('/api/interview/sessions', req, {
       timeout: 180000, // 3分钟超时，AI生成问题需要时间
+      aiKind: 'CHAT',
     });
   },
 
@@ -65,6 +66,7 @@ export const interviewApi = {
       { questionIndex: req.questionIndex, answer: req.answer },
       {
         timeout: 180000, // 3分钟超时
+        aiKind: 'CHAT',
       }
     );
   },
@@ -104,6 +106,8 @@ export const interviewApi = {
    * 提前交卷
    */
   async completeInterview(sessionId: string): Promise<void> {
-    return request.post<void>(`/api/interview/sessions/${sessionId}/complete`);
+    return request.post<void>(`/api/interview/sessions/${sessionId}/complete`, undefined, {
+      aiKind: 'CHAT',
+    });
   },
 };

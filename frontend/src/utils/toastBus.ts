@@ -1,3 +1,7 @@
+import { PROVIDER_KIND_LABELS } from '../types/llmProvider.ts';
+import type { ProviderKind } from '../types/llmProvider.ts';
+import { ROUTES } from '../constants/routes.ts';
+
 export interface ToastAction {
   label: string;
   to: string;
@@ -11,10 +15,45 @@ export interface ToastPayload {
 
 type Handler = (payload: ToastPayload) => void;
 
+/** 与 Toast.tsx 的自动消失时长对齐：这段时间内该条仍算"可见"，重复事件并进去而不是新起一条。 */
+const COALESCE_WINDOW_MS = 5000;
+
 const handlers = new Set<Handler>();
 
+/** key → 可见期截止时间戳；到期后同内容允许重新出现，无需定时器。 */
+const visibleUntil = new Map<string, number>();
+
+function coalesceKey(payload: ToastPayload): string {
+  return `${payload.tone}|${payload.message}|${payload.action?.to ?? ''}`;
+}
+
 function emit(payload: ToastPayload) {
-  handlers.forEach((handler) => handler(payload));
+  const now = Date.now();
+  visibleUntil.forEach((expiresAt, key) => {
+    if (expiresAt <= now) visibleUntil.delete(key);
+  });
+
+  const key = coalesceKey(payload);
+  const expiresAt = visibleUntil.get(key);
+  if (expiresAt !== undefined && expiresAt > now) {
+    // 命中重复：把这条的消失计时推后，不再通知一次，批量上传才不会刷出 N 条同样的红 toast。
+    visibleUntil.set(key, now + COALESCE_WINDOW_MS);
+    return;
+  }
+  visibleUntil.set(key, now + COALESCE_WINDOW_MS);
+
+  // 快照后再逐个调用：任一订阅方抛错都不能冒泡进 axios 拦截器，也不能挡住其余订阅方。
+  for (const handler of [...handlers]) {
+    try {
+      handler(payload);
+    } catch (error) {
+      console.error('toast 订阅方处理失败', error);
+    }
+  }
+}
+
+function fallbackMessage(kind: ProviderKind): string {
+  return `尚未配置${PROVIDER_KIND_LABELS[kind]}服务，请先在设置页完成配置`;
 }
 
 export const toastBus = {
@@ -33,31 +72,17 @@ export const toastBus = {
   info(message: string) {
     emit({ message, tone: 'info' });
   },
-  /** kind 是后端枚举名，锚点用小写查询参数，与 routes 常量保持一致。 */
-  notConfigured(kind: string, message?: string) {
+  /**
+   * kind 由调用点在 axios config 上声明，多 kind 端点无法静态判缺时传 undefined，
+   * 此时锚点退回设置页根路径 —— 锚错分组比不锚更糟。文案以后端 message 为权威。
+   */
+  notConfigured(kind: ProviderKind | undefined, message?: string) {
     emit({
-      message: message ?? `尚未配置${kindLabel(kind)}服务，请先在设置页完成配置`,
+      message: message ?? (kind === undefined
+        ? '尚未配置 AI 服务，请先在设置页完成配置'
+        : fallbackMessage(kind)),
       tone: 'error',
-      action: { label: '去设置', to: `/settings?kind=${kind.toLowerCase()}` },
+      action: { label: '去设置', to: kind === undefined ? ROUTES.settings : ROUTES.settingsFor(kind) },
     });
   },
 };
-
-/**
- * 临时映射：Task 13 会把 label 表收进 types/llmProvider.ts，这里改为读那张表。
- * 因此保持文件内私有，不要导出、不要在其它地方复用这段 switch。
- */
-function kindLabel(kind: string): string {
-  switch (kind.toUpperCase()) {
-    case 'CHAT':
-      return '对话';
-    case 'EMBEDDING':
-      return '向量';
-    case 'ASR':
-      return '语音识别';
-    case 'TTS':
-      return '语音合成';
-    default:
-      return kind;
-  }
-}

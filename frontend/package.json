@@ -16,6 +16,8 @@
     "test:interview-entry": "node --test src/pages/interviewEntry.test.ts",
     "test:batch-upload": "node --test src/utils/batchUpload.test.ts",
     "test:api-error": "node --test src/api/apiError.test.ts",
+    "test:ai-failure": "node --test src/api/failure.test.ts",
+    "test:ai-status": "node --test src/pages/aiStatus.test.ts",
     "test:e2e:batch-upload": "playwright test e2e/knowledgebase-upload.spec.ts e2e/resume-upload.spec.ts e2e/upload-proxy.spec.ts"
   },
   "dependencies": {

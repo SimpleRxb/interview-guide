@@ -195,7 +195,9 @@ export const knowledgeBaseApi = {
     if (category) {
       formData.append('category', category);
     }
-    return request.upload<UploadKnowledgeBaseResponse>('/api/knowledgebase/upload', formData);
+    return request.upload<UploadKnowledgeBaseResponse>('/api/knowledgebase/upload', formData, {
+      aiKind: 'EMBEDDING',
+    });
   },
 
   /**
@@ -288,7 +290,7 @@ export const knowledgeBaseApi = {
    * 重新向量化知识库（手动重试）
    */
   async revectorize(id: number): Promise<void> {
-    return request.post(`/api/knowledgebase/${id}/revectorize`);
+    return request.post(`/api/knowledgebase/${id}/revectorize`, undefined, { aiKind: 'EMBEDDING' });
   },
 
   // ========== 知识库面试题库 ==========
@@ -299,7 +301,8 @@ export const knowledgeBaseApi = {
   ): Promise<QuestionGenStatusResponse> {
     return request.post<QuestionGenStatusResponse>(
       `/api/knowledgebase/${id}/questions/generate`,
-      req
+      req,
+      { aiKind: 'CHAT' }
     );
   },
 

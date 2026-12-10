@@ -148,6 +148,6 @@ export const historyApi = {
    * 重新分析简历
    */
   async reanalyze(id: number): Promise<void> {
-    return request.post(`/api/resumes/${id}/reanalyze`);
+    return request.post(`/api/resumes/${id}/reanalyze`, undefined, { aiKind: 'CHAT' });
   },
 };

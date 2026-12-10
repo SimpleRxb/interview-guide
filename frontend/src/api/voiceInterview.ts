@@ -199,7 +199,9 @@ export const voiceInterviewApi = {
    */
   async generateEvaluation(sessionId: number): Promise<EvaluationStatusResponse> {
     return request.post<EvaluationStatusResponse>(
-      `/api/voice-interview/sessions/${sessionId}/evaluation`
+      `/api/voice-interview/sessions/${sessionId}/evaluation`,
+      undefined,
+      { aiKind: 'CHAT' }
     );
   },
 
