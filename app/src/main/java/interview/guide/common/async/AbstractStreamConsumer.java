@@ -21,6 +21,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 public abstract class AbstractStreamConsumer<T> {
 
+    /** 沿 cause 链判定不可重试的最大层数：JPA/驱动层异常链可能很深，无界遍历不安全。 */
+    private static final int MAX_NON_RETRYABLE_CAUSE_DEPTH = 5;
+
     private final RedisService redisService;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ExecutorService executorService;
@@ -95,6 +98,10 @@ public abstract class AbstractStreamConsumer<T> {
         }
     }
 
+    /**
+     * 包级可见仅为同包测试直接驱动模板方法（公共入口 init() 会起守护线程并需要真实 Redis），
+     * 不要从业务代码调用。
+     */
     void processMessage(StreamMessageId messageId, Map<String, String> data) {
         T payload;
         try {
@@ -136,7 +143,7 @@ public abstract class AbstractStreamConsumer<T> {
                 ErrorLogSanitizer.summarize(e), ErrorLogSanitizer.forLogging(e));
             if (isNonRetryable(e)) {
                 markFailed(payload, truncateError(
-                    taskDisplayName() + " 未执行：" + e.getMessage()));
+                    taskDisplayName() + "：" + describeNonRetryableError(e)));
             } else if (retryCount < AsyncTaskStreamConstants.MAX_RETRY_COUNT) {
                 retryMessage(payload, retryCount + 1);
             } else {
@@ -151,10 +158,33 @@ public abstract class AbstractStreamConsumer<T> {
     /**
      * 重投也必然失败的错误。未配置 AI 服务属于此类：用户不在设置页补配置，
      * 重试多少次都是同一结果，还会在队列里空转数分钟。
+     * Service 层常用 {@code BusinessException(外层码, 外层文案, cause)} 重包根因，
+     * 因此重包后的外层异常也要认：沿 cause 链有界查找 7006，而不是只看顶层。
      */
     protected boolean isNonRetryable(Exception e) {
-        return e instanceof BusinessException business
-            && ErrorCode.AI_NOT_CONFIGURED.getCode().equals(business.getCode());
+        Throwable current = e;
+        for (int depth = 0; current != null && depth < MAX_NON_RETRYABLE_CAUSE_DEPTH; depth++) {
+            if (current instanceof BusinessException business
+                && ErrorCode.AI_NOT_CONFIGURED.getCode().equals(business.getCode())) {
+                return true;
+            }
+            Throwable cause = current.getCause();
+            // 自引用或回指起点的 cause 链会继续下去，有界判定优先保证不死循环
+            if (cause == current || cause == e) {
+                break;
+            }
+            current = cause;
+        }
+        return false;
+    }
+
+    /**
+     * 不可重试任务的落库文案：异常自带用户可见 message 时直接用，
+     * message 缺失时退回异常本身，避免写出 "...：null"。
+     */
+    private String describeNonRetryableError(Exception e) {
+        String message = e.getMessage();
+        return (message == null || message.isBlank()) ? e.toString() : message;
     }
 
     protected int parseRetryCount(Map<String, String> data) {

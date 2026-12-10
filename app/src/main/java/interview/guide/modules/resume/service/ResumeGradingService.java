@@ -118,7 +118,7 @@ public class ResumeGradingService {
             } catch (Exception e) {
                 log.error("简历分析AI调用失败: {}", ErrorLogSanitizer.summarize(e),
                     ErrorLogSanitizer.forLogging(e));
-                throw new BusinessException(ErrorCode.RESUME_ANALYSIS_FAILED, "简历分析失败");
+                throw new BusinessException(ErrorCode.RESUME_ANALYSIS_FAILED, "简历分析失败", e);
             }
             
             // 转换为业务对象

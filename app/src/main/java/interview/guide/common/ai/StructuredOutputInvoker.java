@@ -102,7 +102,8 @@ public class StructuredOutputInvoker {
         recordInvocation(contextTag, STATUS_FAILURE, startNanos);
         throw new BusinessException(
             errorCode,
-            errorPrefix + "请稍后重试"
+            errorPrefix + "请稍后重试",
+            lastError
         );
     }
 

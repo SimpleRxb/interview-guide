@@ -164,7 +164,7 @@ public class KnowledgeBaseVectorService {
                 knowledgeBaseId, jobId, ErrorLogSanitizer.summarize(e),
                 ErrorLogSanitizer.forLogging(e));
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,
-                "向量化知识库失败");
+                "向量化知识库失败", e);
         }
     }
 
@@ -255,7 +255,7 @@ public class KnowledgeBaseVectorService {
             log.error("向量搜索失败: {}", ErrorLogSanitizer.summarize(e),
                 ErrorLogSanitizer.forLogging(e));
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_QUERY_FAILED,
-                "向量搜索失败");
+                "向量搜索失败", e);
         }
     }
 

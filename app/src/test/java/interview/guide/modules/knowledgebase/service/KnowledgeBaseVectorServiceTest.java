@@ -1,6 +1,7 @@
 package interview.guide.modules.knowledgebase.service;
 
 import interview.guide.common.exception.BusinessException;
+import interview.guide.common.exception.ErrorCode;
 import interview.guide.modules.knowledgebase.repository.VectorRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -353,6 +354,45 @@ class KnowledgeBaseVectorServiceTest {
         }
 
         @Test
+        @DisplayName("embedding 未配置时用户可见错误码仍是 6006，且保留 7006 根因")
+        void vectorizationFailureKeepsAiNotConfiguredAsCause() {
+            Long knowledgeBaseId = 1L;
+            String content = generateLongContent(10);
+            BusinessException aiNotConfigured = new BusinessException(
+                ErrorCode.AI_NOT_CONFIGURED, "尚未配置对话服务，请先在设置页完成配置");
+
+            doThrow(aiNotConfigured).when(vectorStore).add(anyList());
+
+            BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> vectorService.vectorizeAndStore(knowledgeBaseId, content)
+            );
+
+            assertEquals(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED.getCode(),
+                exception.getCode(), "外层错误码不能被根因顶掉，否则前端文案与既有断言都会变");
+            assertSame(aiNotConfigured, exception.getCause(),
+                "丢失 cause 会让流消费者认不出 7006，从而无谓重投整库重新向量化");
+        }
+
+        @Test
+        @DisplayName("非 AI 配置类失败保留原始根因，供日志与不可重试判定使用")
+        void vectorizationFailureKeepsArbitraryCause() {
+            Long knowledgeBaseId = 1L;
+            String content = generateLongContent(10);
+            RuntimeException root = new RuntimeException("VectorStore 连接失败");
+
+            doThrow(root).when(vectorStore).add(anyList());
+
+            BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> vectorService.vectorizeAndStore(knowledgeBaseId, content)
+            );
+
+            assertEquals(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED.getCode(), exception.getCode());
+            assertSame(root, exception.getCause());
+        }
+
+        @Test
         @DisplayName("空内容处理 - 应该删除旧数据但不添加新数据")
         void testVectorizeEmptyContent() {
             // Given
@@ -481,6 +521,22 @@ class KnowledgeBaseVectorServiceTest {
             );
 
             assertTrue(exception.getMessage().contains("向量搜索失败"));
+        }
+
+        @Test
+        @DisplayName("回退检索失败时错误码仍是 6004，且保留 7006 根因")
+        void fallbackSearchFailureKeepsAiNotConfiguredAsCause() {
+            BusinessException aiNotConfigured = new BusinessException(
+                ErrorCode.AI_NOT_CONFIGURED, "尚未配置对话服务，请先在设置页完成配置");
+            when(vectorStore.similaritySearch(any(SearchRequest.class))).thenThrow(aiNotConfigured);
+
+            BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> vectorService.similaritySearch("测试", null, 5, 0.0)
+            );
+
+            assertEquals(ErrorCode.KNOWLEDGE_BASE_QUERY_FAILED.getCode(), exception.getCode());
+            assertSame(aiNotConfigured, exception.getCause());
         }
 
         @Test
