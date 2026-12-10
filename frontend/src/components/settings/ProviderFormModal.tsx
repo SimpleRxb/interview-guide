@@ -257,8 +257,11 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
         </div>
 
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" className="rounded-lg px-4 py-2 text-sm text-slate-600
-            hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700"
+          {/* 保存中禁止关闭：组件卸载后 setFormError 落空，失败会零反馈 */}
+          <button type="button" disabled={saving}
+            className="rounded-lg px-4 py-2 text-sm text-slate-600
+              hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700
+              disabled:cursor-not-allowed disabled:opacity-60"
             onClick={onClose}>取消</button>
           <button type="button" disabled={saving}
             className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white
