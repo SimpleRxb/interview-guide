@@ -55,7 +55,7 @@ test('语音模式缺 ASR/TTS 时横幅引导去设置并禁用开始面试', as
   await page.goto('/interview-hub');
 
   // ?mode 不在 URL 上，先进入语音模式，门禁才按 CHAT+ASR+TTS 计算。
-  await page.getByRole('button', { name: /^语音面试\s+实时语音对话/ }).click();
+  await page.getByRole('button', { name: /^语音面试/ }).click();
 
   await expect(page.getByText(
     '语音识别、语音合成服务尚未配置，语音面试无法收音，请先完成配置',
