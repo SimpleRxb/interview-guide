@@ -64,6 +64,7 @@ public class QuestionGenStreamProducer
 
   @Override
   protected void onSendFailed(QuestionGenTaskPayload payload, String error) {
-    stateService.markFailed(payload.kbId(), payload.taskId());
+    // 投递失败没有 AI 链级文案可透出，failureMessage 会继续落到泛化文案
+    stateService.markFailed(payload.kbId(), payload.taskId(), error);
   }
 }

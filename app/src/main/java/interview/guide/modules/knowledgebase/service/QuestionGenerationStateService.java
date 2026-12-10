@@ -1,5 +1,6 @@
 package interview.guide.modules.knowledgebase.service;
 
+import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
@@ -10,6 +11,7 @@ import interview.guide.modules.knowledgebase.model.QuestionGenerationConfig;
 import interview.guide.modules.knowledgebase.model.VectorStatus;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseQuestionRepository;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -104,7 +106,7 @@ public class QuestionGenerationStateService {
   }
 
   @Transactional(rollbackFor = Exception.class)
-  public boolean markFailed(Long knowledgeBaseId, String taskId) {
+  public boolean markFailed(Long knowledgeBaseId, String taskId, String error) {
     KnowledgeBaseEntity kb = lockKnowledgeBaseOrNull(knowledgeBaseId);
     if (kb == null || !taskId.equals(kb.getQuestionGenTaskId())) {
       return false;
@@ -113,9 +115,25 @@ public class QuestionGenerationStateService {
       return false;
     }
     kb.setQuestionGenStatus(QuestionGenStatus.FAILED);
-    kb.setQuestionGenError(SAFE_FAILURE_MESSAGE);
+    kb.setQuestionGenError(failureMessage(error));
     kb.setQuestionGenUpdatedAt(LocalDateTime.now());
     return true;
+  }
+
+  /**
+   * 失败落库文案：只有「AI 未配置」这种用户自己能处置的提示才透出（文案单一来源见
+   * {@link LlmProviderRegistry#notConfiguredMessage}，消费者侧只有链上命中 7006 时
+   * 才会带上它），其余错误继续用泛化文案，不把厂商原始报文透到前端。
+   */
+  static String failureMessage(String error) {
+    if (error != null) {
+      for (ProviderKind kind : ProviderKind.values()) {
+        if (error.contains(LlmProviderRegistry.notConfiguredMessage(kind))) {
+          return error;
+        }
+      }
+    }
+    return SAFE_FAILURE_MESSAGE;
   }
 
   @Transactional(rollbackFor = Exception.class)

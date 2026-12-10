@@ -4,6 +4,7 @@ import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.ai.PromptSanitizer;
 import interview.guide.common.ai.StructuredOutputInvoker;
 import interview.guide.common.exception.BusinessException;
+import interview.guide.common.exception.ErrorCode;
 import interview.guide.modules.knowledgebase.listener.QuestionGenStreamConsumer;
 import interview.guide.modules.knowledgebase.listener.QuestionGenStreamProducer;
 import interview.guide.modules.knowledgebase.model.GenerateKnowledgeBaseQuestionsRequest;
@@ -16,6 +17,7 @@ import interview.guide.modules.knowledgebase.model.QuestionGenerationConfig;
 import interview.guide.modules.knowledgebase.model.VectorStatus;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseQuestionRepository;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import interview.guide.infrastructure.redis.RedisService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -310,6 +312,43 @@ class QuestionGenerationAsyncTest {
 
       assertThat(kb.getQuestionGenStatus()).isEqualTo(QuestionGenStatus.QUEUED);
       verify(questionGenStreamProducer).sendGenerateTask(1L, "task-1", 1);
+    }
+
+    @Test
+    @DisplayName("AI 未配置时不再重投，且落库文案保留「设置页」指引")
+    void shouldPersistNotConfiguredMessageWithoutRetry() throws Exception {
+      KnowledgeBaseEntity kb = buildKb(1L, QuestionGenStatus.QUEUED, "task-1");
+      when(knowledgeBaseRepository.findById(1L)).thenReturn(Optional.of(kb));
+      when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(kb));
+      kb.setQuestionGenConfig(objectMapper.writeValueAsString(
+          new QuestionGenerationConfig("mid", 5, 2, 3)));
+
+      KnowledgeBaseQuestionGenerationService failingService =
+          mock(KnowledgeBaseQuestionGenerationService.class);
+      doThrow(new BusinessException(
+          ErrorCode.INTERVIEW_QUESTION_GENERATION_FAILED, "题目生成失败",
+          new BusinessException(ErrorCode.AI_NOT_CONFIGURED,
+              LlmProviderRegistry.notConfiguredMessage(ProviderKind.CHAT))))
+          .when(failingService)
+          .executeGeneration(eq(1L), eq("task-1"), any(QuestionGenerationConfig.class));
+
+      QuestionGenStreamConsumer consumer = new QuestionGenStreamConsumer(
+          redisService, failingService, stateService, questionGenStreamProducer);
+      invokeProcessMessage(consumer, Map.of(
+          interview.guide.common.constant.AsyncTaskStreamConstants.FIELD_KB_ID, "1",
+          interview.guide.common.constant.AsyncTaskStreamConstants.FIELD_TASK_ID, "task-1",
+          interview.guide.common.constant.AsyncTaskStreamConstants.FIELD_DIFFICULTY, "mid",
+          interview.guide.common.constant.AsyncTaskStreamConstants.FIELD_QUESTION_COUNT, "5",
+          interview.guide.common.constant.AsyncTaskStreamConstants.FIELD_FOLLOW_UP_COUNT, "2",
+          interview.guide.common.constant.AsyncTaskStreamConstants.FIELD_CATEGORY_LIMIT, "3",
+          interview.guide.common.constant.AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0"
+      ));
+
+      assertThat(kb.getQuestionGenStatus()).isEqualTo(QuestionGenStatus.FAILED);
+      assertThat(kb.getQuestionGenError())
+          .contains("设置页")
+          .doesNotContain("题目生成失败");
+      verify(questionGenStreamProducer, never()).sendGenerateTask(eq(1L), eq("task-1"), anyInt());
     }
   }
 

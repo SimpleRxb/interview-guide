@@ -106,7 +106,9 @@ public class QuestionGenStreamConsumer
 
   @Override
   protected void markFailed(QuestionGenPayload payload, String error) {
-    stateService.markFailed(payload.kbId(), payload.taskId());
+    // 透传基类算好的落库文案：链上命中 7006 时它是「尚未配置…设置页…」，
+    // 由状态服务决定是否替换泛化文案，不能像以前一样整条丢掉
+    stateService.markFailed(payload.kbId(), payload.taskId(), error);
   }
 
   @Override

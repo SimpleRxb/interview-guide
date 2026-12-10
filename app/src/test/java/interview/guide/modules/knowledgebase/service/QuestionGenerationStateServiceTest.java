@@ -1,5 +1,6 @@
 package interview.guide.modules.knowledgebase.service;
 
+import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseQuestionEntity;
@@ -7,6 +8,7 @@ import interview.guide.modules.knowledgebase.model.QuestionGenStatus;
 import interview.guide.modules.knowledgebase.model.QuestionGenerationConfig;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseQuestionRepository;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
+import interview.guide.modules.llmprovider.model.ProviderKind;
 import interview.guide.modules.knowledgebase.model.VectorStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -135,6 +137,38 @@ class QuestionGenerationStateServiceTest {
     QuestionGenerationConfig config = service.getConfig(1L, "task-1");
 
     assertThat(config).isEqualTo(new QuestionGenerationConfig("mid", 5, 2, 3));
+  }
+
+  @Test
+  @DisplayName("链上命中 AI 未配置时保留设置页指引，不再落到泛化文案")
+  void shouldKeepNotConfiguredMessageWhenAiNotConfigured() {
+    KnowledgeBaseEntity kb = buildKb(QuestionGenStatus.PROCESSING, "task-1");
+    when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(kb));
+
+    boolean failed = service.markFailed(1L, "task-1",
+        "知识库出题：" + LlmProviderRegistry.notConfiguredMessage(ProviderKind.EMBEDDING));
+
+    assertThat(failed).isTrue();
+    assertThat(kb.getQuestionGenStatus()).isEqualTo(QuestionGenStatus.FAILED);
+    assertThat(kb.getQuestionGenError())
+        .contains("设置页")
+        .contains(LlmProviderRegistry.notConfiguredMessage(ProviderKind.EMBEDDING));
+  }
+
+  @Test
+  @DisplayName("普通失败仍落泛化文案，厂商原始报文不透出前端")
+  void shouldKeepSafeMessageForOtherFailure() {
+    KnowledgeBaseEntity kb = buildKb(QuestionGenStatus.PROCESSING, "task-1");
+    when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(kb));
+
+    boolean failed = service.markFailed(1L, "task-1",
+        "知识库出题 failed after retry 3：HTTP 401 InvalidApiKey raw vendor body");
+
+    assertThat(failed).isTrue();
+    assertThat(kb.getQuestionGenStatus()).isEqualTo(QuestionGenStatus.FAILED);
+    assertThat(kb.getQuestionGenError())
+        .isEqualTo(QuestionGenerationStateService.SAFE_FAILURE_MESSAGE)
+        .doesNotContain("401");
   }
 
   private KnowledgeBaseEntity buildKb(QuestionGenStatus status, String taskId) {
