@@ -1,6 +1,6 @@
 import { BadgeCheck, Loader2, Pencil, PlugZap, Trash2 } from 'lucide-react';
 import type { ProviderItem, ProviderKind } from '../../types/llmProvider';
-import { KIND_LABELS } from '../../pages/aiStatus';
+import { PROVIDER_KIND_LABELS } from '../../types/llmProvider';
 
 interface Props {
   kind: ProviderKind;
@@ -28,9 +28,9 @@ export default function ProviderGroup({
       dark:border-slate-700 dark:bg-slate-800">
       <header className="mb-4 flex items-center justify-between">
         <div>
-          <h3 className="text-base font-semibold text-slate-800 dark:text-white">{KIND_LABELS[kind]}服务</h3>
+          <h3 className="text-base font-semibold text-slate-800 dark:text-white">{PROVIDER_KIND_LABELS[kind]}服务</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {activeId ? '已启用' : `未启用${KIND_LABELS[kind]}接入点，相关功能会提示未配置`}
+            {activeId ? '已启用' : `未启用${PROVIDER_KIND_LABELS[kind]}接入点，相关功能会提示未配置`}
           </p>
         </div>
         <span className="text-xs text-slate-400 dark:text-slate-500">{items.length} 个接入点</span>
@@ -39,7 +39,7 @@ export default function ProviderGroup({
       {items.length === 0 ? (
         <p className="rounded-lg bg-slate-50 px-4 py-6 text-center text-sm text-slate-500
           dark:bg-slate-900/30 dark:text-slate-400">
-          还没有{KIND_LABELS[kind]}接入点，先新建一个再启用。
+          还没有{PROVIDER_KIND_LABELS[kind]}接入点，先新建一个再启用。
         </p>
       ) : (
         <ul className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -47,7 +47,7 @@ export default function ProviderGroup({
             <li key={item.id} className="flex items-center gap-3 py-3">
               <button
                 type="button"
-                aria-label={`启用 ${item.name}`}
+                aria-label={`${item.active ? '停用' : '启用'} ${item.name}`}
                 disabled={activatingId !== null}
                 onClick={() => onActivate(kind, item.active ? null : item.id)}
                 className={`${ICON_BUTTON_CLASS} ${
