@@ -82,17 +82,31 @@ class KindConfigCodecTest {
     }
 
     @Test
-    @DisplayName("ASR 的 language/format 存成空串时归一为 null，不会流进 SDK 参数")
+    @DisplayName("ASR 的 language/format/turnDetectionType 存成空串时归一为 null，不会流进 SDK 参数")
     void normalizesBlankAsrOptionalTextToNull() {
       AsrConfig parsed = (AsrConfig) codec.parse(ProviderKind.ASR,
           "{\"url\":\"wss://example.com/realtime\",\"model\":\"qwen3-asr-flash-realtime\","
               + "\"language\":\"\",\"format\":\"   \",\"sampleRate\":16000,"
-              + "\"enableTurnDetection\":true,\"turnDetectionSilenceDurationMs\":1000}");
+              + "\"enableTurnDetection\":true,\"turnDetectionType\":\"\",\"turnDetectionSilenceDurationMs\":1000}");
 
       assertThat(parsed.language()).isNull();
       assertThat(parsed.format()).isNull();
+      assertThat(parsed.turnDetectionType()).isNull();
       // 往返一次后库里不会再留空串
       assertThat(codec.write(parsed)).doesNotContain("\"language\":\"\"");
+    }
+
+    @Test
+    @DisplayName("TTS 的 mode/languageType 存成空串时同样归一为 null，读侧 null 兜底才拦得住")
+    void normalizesBlankTtsOptionalTextToNull() {
+      TtsConfig parsed = (TtsConfig) codec.parse(ProviderKind.TTS,
+          "{\"model\":\"qwen3-tts-flash-realtime\",\"voice\":\"Cherry\",\"format\":\"pcm\","
+              + "\"sampleRate\":24000,\"mode\":\"  \",\"languageType\":\"\",\"volume\":60}");
+
+      assertThat(parsed.mode()).isNull();
+      assertThat(parsed.languageType()).isNull();
+      assertThat(parsed.voice()).isEqualTo("Cherry");
+      assertThat(codec.write(parsed)).doesNotContain("\"mode\":\"\"");
     }
 
     @Test

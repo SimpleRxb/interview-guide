@@ -65,6 +65,7 @@ public class QwenTtsService {
         TtsConfig src = (TtsConfig) resolved.config();
         // 可空分量补齐为删库前的 yaml 默认值：SDK 的 speechRate/volume 是包装类型，null 不会 NPE，
         // 但会被静默省略、走上游默认，等于配置丢失。model 由 validate 保证写侧必填，不给默认值。
+        // 只判 null 够用，因为 "" 已在 KindConfigCodec.normalize 里收成 null。
         TtsConfig tts = new TtsConfig(
                 src.model(),
                 src.voice() != null ? src.voice() : "Cherry",

@@ -60,13 +60,17 @@ class QwenTtsServiceTest {
      */
     private TtsConfig resolveTtsConfig(String voice, String format, Integer sampleRate, String mode,
                                        String languageType, Float speechRate, Integer volume) throws Exception {
+        return resolveTtsConfig(new TtsConfig(null, voice, format, sampleRate,
+            mode, languageType, speechRate, volume));
+    }
+
+    /** 桩只决定库里那一行，model 由用例自己给：缺值用例传 null，透传用例传真值。 */
+    private TtsConfig resolveTtsConfig(TtsConfig stored) throws Exception {
         LlmProviderRegistry registry = mock(LlmProviderRegistry.class);
         when(registry.requireActive(ProviderKind.TTS)).thenReturn(
             new LlmProviderRegistry.ResolvedConfig(1L, ProviderCode.DASHSCOPE, "百炼语音",
                 "wss://dashscope.aliyuncs.com/api-ws/v1/realtime", "test-api-key",
-                new TtsConfig(null, voice, format, sampleRate,
-                    mode, languageType, speechRate, volume),
-                LocalDateTime.now()));
+                stored, LocalDateTime.now()));
         // resolve 是私有收口点，建连参数直接取它的返回值，用反射断言等价于断言"建连拿到了什么"
         Method resolve = QwenTtsService.class.getDeclaredMethod("resolveActiveTts");
         resolve.setAccessible(true);
@@ -180,9 +184,11 @@ class QwenTtsServiceTest {
     @Test
     @DisplayName("库里已有的值原样透传，不被默认值覆盖")
     void shouldKeepPresentTtsComponents() throws Exception {
-        TtsConfig tts = resolveTtsConfig("Ethan", "pcm", 16000, "server_commit",
-            "English", 0.8f, 30);
+        TtsConfig tts = resolveTtsConfig(new TtsConfig("qwen3-tts-plus-realtime", "Ethan", "pcm",
+            16000, "server_commit", "English", 0.8f, 30));
 
+        // model 也要钉住透传：实现若改用常量顶替 src.model()，这条要红
+        assertThat(tts.model()).isEqualTo("qwen3-tts-plus-realtime");
         assertThat(tts.voice()).isEqualTo("Ethan");
         assertThat(tts.format()).isEqualTo("pcm");
         assertThat(tts.sampleRate()).isEqualTo(16000);

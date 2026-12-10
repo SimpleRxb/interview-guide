@@ -44,15 +44,22 @@ class QwenAsrConfigResolveTest {
                                               Boolean enableTurnDetection, String turnDetectionType,
                                               Float turnDetectionThreshold,
                                               Integer turnDetectionSilenceDurationMs) {
+    return registryWith(new AsrConfig(null, null, language, format, sampleRate,
+      enableTurnDetection, turnDetectionType, turnDetectionThreshold, turnDetectionSilenceDurationMs));
+  }
+
+  /** 桩只决定库里那一行，url/model 由用例自己给：缺值用例传 null，透传用例传真值。 */
+  private LlmProviderRegistry registryWith(AsrConfig config) {
     LlmProviderRegistry registry = mock(LlmProviderRegistry.class);
     when(registry.requireActive(eq(ProviderKind.ASR))).thenReturn(
       new LlmProviderRegistry.ResolvedConfig(1L, ProviderCode.DASHSCOPE, "百炼语音",
         "wss://dashscope.aliyuncs.com/api-ws/v1/realtime", "test-api-key",
-        new AsrConfig(null, null, language, format, sampleRate,
-          enableTurnDetection, turnDetectionType, turnDetectionThreshold, turnDetectionSilenceDurationMs),
-        LocalDateTime.now()));
+        config, LocalDateTime.now()));
     return registry;
   }
+
+  private static final String ASR_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime";
+  private static final String ASR_MODEL = "qwen3-asr-flash-realtime";
 
   /** resolve 是私有收口点，建连参数直接取它的返回值，用反射断言等价于断言"建连拿到了什么"。 */
   private AsrConfig resolveConfig(LlmProviderRegistry registry) throws Exception {
@@ -140,9 +147,12 @@ class QwenAsrConfigResolveTest {
     @Test
     @DisplayName("库里已有的值原样透传，不被默认值覆盖")
     void keepsValuesPresentInDatabase() throws Exception {
-      AsrConfig asr = resolveConfig(
-        registryWithAsr("en", "opus", 8000, false, "semantic_vad", 0.5f, 2000));
+      AsrConfig asr = resolveConfig(registryWith(
+        new AsrConfig(ASR_URL, ASR_MODEL, "en", "opus", 8000, false, "semantic_vad", 0.5f, 2000)));
 
+      // url/model 也要钉住透传：实现若改用 resolved.baseUrl() 顶替或写死 model，这条要红
+      assertThat(asr.url()).isEqualTo(ASR_URL);
+      assertThat(asr.model()).isEqualTo(ASR_MODEL);
       assertThat(asr.language()).isEqualTo("en");
       assertThat(asr.format()).isEqualTo("opus");
       assertThat(asr.sampleRate()).isEqualTo(8000);
@@ -155,14 +165,8 @@ class QwenAsrConfigResolveTest {
 
   /** 建连路径会把 url/model 直接喂给 SDK 参数构造器，null 会在 service 内 NPE，故单独给完整桩。 */
   private LlmProviderRegistry registryWithConnectableAsr() {
-    LlmProviderRegistry registry = mock(LlmProviderRegistry.class);
-    when(registry.requireActive(eq(ProviderKind.ASR))).thenReturn(
-      new LlmProviderRegistry.ResolvedConfig(1L, ProviderCode.DASHSCOPE, "百炼语音",
-        "wss://dashscope.aliyuncs.com/api-ws/v1/realtime", "test-api-key",
-        new AsrConfig("wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
-          "qwen3-asr-flash-realtime", "zh", "pcm", 16000, true, "server_vad", 0.0f, 1000),
-        LocalDateTime.now()));
-    return registry;
+    return registryWith(new AsrConfig(ASR_URL, ASR_MODEL, "zh", "pcm", 16000, true,
+      "server_vad", 0.0f, 1000));
   }
 
   @Nested

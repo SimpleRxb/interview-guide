@@ -238,7 +238,8 @@ export default function ProviderFormModal({ kind, vendors, editing, onSubmit, on
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   {field.hint}
                   {/* 历史行可能带着偏离的 sampleRate 进来（6361528 曾发过可编辑值），两字段任一偏离都要预告规范化 */}
-                  {editing && (String(editing.config.format) !== 'pcm' || String(editing.config.sampleRate) !== '24000')
+                  {kind === 'TTS' && editing
+                    && (String(editing.config.format) !== 'pcm' || String(editing.config.sampleRate) !== '24000')
                     && '；保存会将 format/sampleRate 规范化为 pcm / 24000'}
                 </p>
               )}

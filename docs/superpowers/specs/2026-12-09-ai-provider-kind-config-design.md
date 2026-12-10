@@ -174,11 +174,11 @@ record TtsConfig(String model, String voice, String format, Integer sampleRate, 
 > `int sampleRate`、`boolean enableTurnDetection`、`int volume` 等），落地全是包装类型
 > （`EmbeddingConfig:3` 的 `Integer dimensions` 无 `@Min`、`AsrConfig:6-12` 的
 > `Integer/Boolean/Integer`、`TtsConfig:4-11` 的 `Integer`）。**可空性正是兜底代码存在的前提**：
-> `QwenAsrService:69-77` 与 `QwenTtsService:66-74` 在解析生效配置时把 null 补齐成删库前的
-> yaml 默认值，primitive 会让这些行失去意义并把拆箱 NPE 推到建连线程。
+> `QwenAsrService.resolveActiveAsr` 与 `QwenTtsService.resolveActiveTts` 在解析生效配置时把 null
+> 补齐成删库前的 yaml 默认值，primitive 会让这些补齐失去意义并把拆箱 NPE 推到建连线程。
 > 维度只允许 1024 的约束由 `KindConfigCodec.validate` 承担，不用 `@Min`。
 
-**实施补记**：`AsrConfig.turnDetectionThreshold` 与 `TtsConfig.speechRate` 本节初稿写的是 `Double`，落地改为 `Float`。原因是 DashScope SDK 的 builder 形参就是 `Float`——`OmniRealtimeConfig.builder().turnDetectionThreshold(...)`（现 `QwenAsrService:265`）与 `QwenTtsRealtimeConfig.builder().speechRate(...)`（现 `QwenTtsService:161`）都直接吃 `Float`，声明成 `Double` 只会在调用点多一次 `floatValue()` 强转，把"谁定义精度"推到离 SDK 更近的地方。两个可空分量在解析生效配置时补齐为 `0.0f` / `1.0f`（`QwenAsrService:77`、`QwenTtsService:74`），与删除前的 yaml 默认值一致。
+**实施补记**：`AsrConfig.turnDetectionThreshold` 与 `TtsConfig.speechRate` 本节初稿写的是 `Double`，落地改为 `Float`。原因是 DashScope SDK 的 builder 形参就是 `Float`——`OmniRealtimeConfig.builder().turnDetectionThreshold(...)`（`QwenAsrService` 建连线程内）与 `QwenTtsRealtimeConfig.builder().speechRate(...)`（`QwenTtsService` 建连处）都直接吃 `Float`，声明成 `Double` 只会在调用点多一次 `floatValue()` 强转，把"谁定义精度"推到离 SDK 更近的地方。两个可空分量在 `resolveActiveAsr` / `resolveActiveTts` 里补齐为 `0.0f` / `1.0f`，与删除前的 yaml 默认值一致。空串口径：`KindConfigCodec.normalize` 在 `parse` 里把可选文本分量 trim 后为空的收成 null（ASR 的 `language`/`format`/`turnDetectionType`，TTS 的 `voice`/`format`/`mode`/`languageType`），因此读侧只需判 null；必填分量收成 null 后仍由 `validate` 拒绝。
 
 一个 kind 一个类，字段与当前 `application.yml` 里对应的 yaml 键一一对应，便于后续按类型独立演进。
 

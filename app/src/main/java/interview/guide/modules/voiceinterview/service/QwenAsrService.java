@@ -279,6 +279,8 @@ public class QwenAsrService {
                     conversation.updateSession(config);
                     if (sessions.get(sessionId) != asrSession) {
                         log.debug("[Session: {}] Ignoring stale ASR connection ready callback", sessionId);
+                        // 被新连接顶替后这条 conversation 已无人引用，不关就是重连风暴下的稳定泄漏
+                        closeQuietly(conversation, sessionId, "stale connection");
                         return;
                     }
                     asrSession.markReady();
@@ -291,12 +293,7 @@ public class QwenAsrService {
                 } catch (Exception e) {
                     log.error("[Session: {}] Failed to establish connection", sessionId, e);
                     // connect() 成功后任何后续异常都要先关连接，否则每次泄漏一条 DashScope WebSocket
-                    try {
-                        conversation.close();
-                    } catch (Exception closeError) {
-                        log.debug("[Session: {}] Failed to close ASR connection after error", sessionId,
-                            closeError);
-                    }
+                    closeQuietly(conversation, sessionId, "error after connect");
                     sessions.compute(sessionId, (id, existing) -> {
                         if (existing != null && existing.getConversation() == conversation) {
                             return null;
@@ -315,6 +312,15 @@ public class QwenAsrService {
             sessions.remove(sessionId);
             onError.accept(new IllegalStateException(errorMsg, e));
             throw new IllegalStateException(errorMsg, e);
+        }
+    }
+
+    /** 关闭失败只记 debug：调用点要么已在处理故障，要么在收尾一条被顶替的连接。 */
+    private void closeQuietly(OmniRealtimeConversation conversation, String sessionId, String reason) {
+        try {
+            conversation.close();
+        } catch (Exception closeError) {
+            log.debug("[Session: {}] Failed to close ASR connection: {}", sessionId, reason, closeError);
         }
     }
 

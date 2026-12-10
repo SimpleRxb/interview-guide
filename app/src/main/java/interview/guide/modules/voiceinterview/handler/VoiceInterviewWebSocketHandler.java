@@ -876,7 +876,7 @@ public class VoiceInterviewWebSocketHandler extends TextWebSocketHandler impleme
             String message = cause.getMessage();
             if (message != null) {
                 if (message.contains("403") || message.contains("ACCESS_DENIED")) {
-                    return "阿里云语音服务认证失败：AccessKey 无效或已过期。请在 .env 文件中配置正确的 ALIYUN_ACCESS_KEY";
+                    return "阿里云语音服务认证失败：AccessKey 无效或已过期。请在设置页的语音接入点里更新 API Key";
                 }
                 if (message.contains("timeout") || message.contains("channel inactive")) {
                     return "阿里云语音服务连接超时。请检查网络连接或稍后重试";

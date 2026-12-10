@@ -61,16 +61,24 @@ public class KindConfigCodec {
   }
 
   /**
-   * 写侧归一：ASR 的 language / format 是可选分量，库里存 "" 时读侧只判 null 会把空串
-   * 原样送进 SDK。按与 requireText 相同「trim 后为空即缺值」的口径收成 null，
-   * 让读侧兜底与设置页回显都看不到空串；必填字段仍由 validate 拒绝。
+   * 文本分量归一：库里存 "" 时读侧只判 null 会把空串原样送进 SDK（表现为识别语言/音频格式/
+   * 音色未设置）。按与 requireText 相同「trim 后为空即缺值」的口径收成 null，读侧兜底即可生效。
+   *
+   * <p>挂在 {@link #parse} 上，因此保存侧与读侧回显共用同一口径：设置页看到的值就是归一后的形状，
+   * 不会与库里原文（如 {@code " zh "}）不一致。归一结果只在 parse 返回后使用，不会写回 config 列。
+   * 必填字段收成 null 后仍由 {@link #validate} 拒绝。
    */
   private KindConfig normalize(KindConfig config) {
     if (config instanceof AsrConfig asr) {
       return new AsrConfig(asr.url(), asr.model(), blankToNull(asr.language()),
           blankToNull(asr.format()), asr.sampleRate(), asr.enableTurnDetection(),
-          asr.turnDetectionType(), asr.turnDetectionThreshold(),
+          blankToNull(asr.turnDetectionType()), asr.turnDetectionThreshold(),
           asr.turnDetectionSilenceDurationMs());
+    }
+    if (config instanceof TtsConfig tts) {
+      return new TtsConfig(tts.model(), blankToNull(tts.voice()), blankToNull(tts.format()),
+          tts.sampleRate(), blankToNull(tts.mode()), blankToNull(tts.languageType()),
+          tts.speechRate(), tts.volume());
     }
     return config;
   }
