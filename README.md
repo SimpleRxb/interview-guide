@@ -527,11 +527,22 @@ docker compose -f docker-compose.dev.yml up -d --force-recreate postgres redis
 
 ### Q: 简历分析失败
 
-检查一下阿里云 DashScope API KEY 是否配置正确（申请地址：<https://bailian.console.aliyun.com/>）。
+先在设置页确认"对话"类型的模型接入点已配置且可用；若提示"尚未配置对话服务"，补好配置即可，
+不需要重启。已配置仍失败时，检查该接入点的 API Key、Base URL 与模型名是否正确
+（DashScope 的 Key 申请地址：<https://bailian.console.aliyun.com/>）。
 
 ### Q: 设置页新增/切换模型后不生效？
 
-运行时 Provider 配置默认写到 `~/.interview-guide/llm-providers.yml` 和 `~/.interview-guide/llm-providers.env`。可以在设置页点击测试连接，或调用 `/api/llm-provider/reload` 重新加载配置。Docker 部署时如果希望配置持久化，建议为该目录挂载卷。
+模型接入点只存在数据库里：`llm_provider_config` 保存配置，`llm_active_binding` 记录每个类型
+（对话 / 向量 / 语音识别 / 语音合成）当前生效的那一份。保存或切换会在事务提交后立即刷新内存快照，
+**不需要重启服务，也不需要改 yaml 或给配置文件挂载卷**。同一类型可以建多份，但同时只有一份生效。
+
+某一类还没配置时，用到它的功能会返回"尚未配置 XX 服务，请先在设置页完成配置"，
+前端弹出提示并给出跳转设置页的入口；异步任务遇到同样的错误直接标记失败，不再重投。
+
+`APP_AI_CONFIG_ENCRYPTION_KEY` 用于加密页面上填写的 API Key，
+**必须在首次保存配置前定好且此后不再更改**：换掉它之后库里已有的密文全部解不开，
+只能把所有 API Key 重新填一遍。
 
 ### Q: 语音面试提示“连接已断开，请刷新页面重试”？
 
