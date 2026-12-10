@@ -270,6 +270,8 @@ export default function KnowledgeBaseQueryPage({ onBack, onUpload }: KnowledgeBa
         setCurrentSessionTitle(session.title);
       } catch (err) {
         console.error('创建会话失败', err);
+        // 建会话失败不能吞掉用户刚输入的问题，回填后允许就地重试
+        setQuestion(userQuestion);
         setLoading(false);
         return;
       }
