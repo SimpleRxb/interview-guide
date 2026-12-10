@@ -115,10 +115,18 @@ public class LlmProviderRegistry {
         log.info("[LlmProviderRegistry] Cache cleared ({} entries). Next access will re-create clients.", size);
     }
 
+    /**
+     * AI 未配置的用户可见文案单一来源：入口守卫与调用点共用，避免两处各自拼接、
+     * 改一处漏一处。kind 的 label 决定「对话 / 向量 / 语音识别 / 语音合成」。
+     */
+    public static String notConfiguredMessage(ProviderKind kind) {
+        return "尚未配置" + kind.label() + "服务，请先在设置页完成配置";
+    }
+
     /** 解析某类型当前生效的配置；未配置抛 AI_NOT_CONFIGURED，由入口守卫与调用点共用。 */
     public ResolvedConfig requireActive(ProviderKind kind) {
         return findActive(kind).orElseThrow(() -> new BusinessException(ErrorCode.AI_NOT_CONFIGURED,
-            "尚未配置" + kind.label() + "服务，请先在设置页完成配置"));
+            notConfiguredMessage(kind)));
     }
 
     public Optional<ResolvedConfig> findActive(ProviderKind kind) {
