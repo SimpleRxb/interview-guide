@@ -406,11 +406,10 @@ Docker Compose 编排了 6 个服务：PostgreSQL（pgvector）、Redis、MinIO�
 # 1. 复制环境变量配置文件
 cp .env.example .env
 
-# 2. 编辑 .env 文件，填入 AI 配置
+# 2. 编辑 .env 文件
 # vim .env
-# 启动硬要求（唯一必填）：APP_AI_CONFIG_ENCRYPTION_KEY=你的加密密钥
-# AI key 不填：起来后在设置页按对话/向量/语音识别/语音合成录入接入点
-# 必填：APP_AI_CONFIG_ENCRYPTION_KEY=your_random_long_secret
+# 启动唯一硬要求：APP_AI_CONFIG_ENCRYPTION_KEY=your_random_long_secret
+# AI key 不必填：起来后在设置页按对话/向量/语音识别/语音合成录入接入点
 # 可选：AI_MODEL=qwen3.5-flash   # 默认值为 qwen3.5-flash
 # 也可以在设置页维护 DashScope、Kimi、DeepSeek、GLM、LM Studio 等 Provider
 #

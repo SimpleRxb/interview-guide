@@ -4,7 +4,7 @@
 
 ## 运行方式
 
-前置条件：本机 Docker（PostgreSQL + pgvector、Redis）、`.env` 中已配置可用的 Embedding/Chat Provider。
+前置条件：本机 Docker（PostgreSQL + pgvector、Redis），且**开发库已在设置页配好并启用 CHAT 与 EMBEDDING 接入点**——测评不自己造配置，而是从开发库整表拷 `llm_provider_config` 与 `llm_active_binding`（`RagEvaluationTest.java:541-548`）。缺这两类接入点时测评会在召回/生成阶段报「尚未配置…请先在设置页完成配置」。
 
 ```bash
 # 基线（Chunk 800 + 关闭改写，rag-eval Profile 固定）
@@ -18,6 +18,7 @@ RUN_RAG_EVAL=true APP_AI_RAG_REWRITE_ENABLED=true ./gradlew :app:ragEvaluation -
 - 命令行显式设置的环境变量优先于 `.env`，便于独立切换改写、融合和分块配置。
 - Redis 隔离：`rag-eval` Profile 默认使用 database 1（可用 `REDIS_DATABASE` 覆盖），显式设为 0 会被测评启动守卫拒绝；task 会自动加载根目录 `.env`（含 `APP_AI_CONFIG_ENCRYPTION_KEY` 等）。
 - 普通测试命令 `./gradlew :app:test` 通过 `excludeTags 'rag-eval'` 排除本测评，不产生付费调用。
+- 复现注意：kind 重构后报告键已从 `provider:dashscope.*` 变为按类型前缀 `provider:chat.*` / `provider:embedding.*`（`RagEvaluationTest.java:444`），`baselines/` 里已归档的 6 组基线用的还是旧键，**与新报告不可直接比对**，需要重跑一次基线。
 
 ## 环境隔离
 
