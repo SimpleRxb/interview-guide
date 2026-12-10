@@ -5,7 +5,10 @@ import {
   FileStack, ChevronDown, ChevronUp, Loader2
 } from 'lucide-react';
 import { useInterviewConfig, CUSTOM_SKILL_ID, DIFFICULTY_OPTIONS, type InterviewMode, type Difficulty } from '../hooks/useInterviewConfig';
+import { useAiStatus } from '../hooks/useAiStatus';
+import AiStatusBanner, { hasMissing } from './AiStatusBanner';
 import { getSkillIcon } from '../utils/skillIcons';
+import type { ProviderKind } from '../types/llmProvider';
 
 // Re-export for backward compatibility
 export type { InterviewMode, Difficulty };
@@ -52,6 +55,12 @@ export default function UnifiedInterviewModal({
   startButtonText = '开始面试',
 }: UnifiedInterviewModalProps) {
   const config = useInterviewConfig({ defaultMode, defaultResumeId, autoLoad: false });
+
+  // 与 InterviewHubPage 同一判定：mode=voice 需要 CHAT+ASR+TTS，否则只要 CHAT；
+  // 弹窗此前不受 aiBlocked 约束，置灰按钮点进来照样撞后端 7006
+  const { status } = useAiStatus();
+  const aiNeeds: ProviderKind[] = config.mode === 'voice' ? ['CHAT', 'ASR', 'TTS'] : ['CHAT'];
+  const aiBlocked = hasMissing(status, aiNeeds);
 
   useEffect(() => {
     if (isOpen) {
@@ -447,6 +456,7 @@ export default function UnifiedInterviewModal({
 
               {/* Footer */}
               <div className="px-6 py-4 bg-slate-50/80 dark:bg-slate-900/50 border-t border-slate-100 dark:border-slate-700/50 rounded-b-2xl">
+                <AiStatusBanner needs={aiNeeds} />
                 <div className="flex gap-3">
                   <motion.button
                     onClick={onClose}
@@ -462,7 +472,7 @@ export default function UnifiedInterviewModal({
                     onClick={handleStart}
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
-                    disabled={config.isCustomStartDisabled}
+                    disabled={config.isCustomStartDisabled || aiBlocked}
                     className="flex-1 px-5 py-3 rounded-xl font-semibold text-sm transition-all
                       bg-gradient-to-r from-primary-500 to-primary-600 hover:from-primary-600 hover:to-primary-700
                       text-white shadow-lg shadow-primary-500/25 disabled:opacity-50 disabled:cursor-not-allowed"
