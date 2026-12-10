@@ -55,8 +55,28 @@ public class KindConfigCodec {
       throw new BusinessException(ErrorCode.PROVIDER_CONFIG_INVALID,
           kind.label() + "配置无法解析为 " + target.getSimpleName() + ": " + e.getMessage(), e);
     }
-    validate(kind, config);
+    KindConfig normalized = normalize(config);
+    validate(kind, normalized);
+    return normalized;
+  }
+
+  /**
+   * 写侧归一：ASR 的 language / format 是可选分量，库里存 "" 时读侧只判 null 会把空串
+   * 原样送进 SDK。按与 requireText 相同「trim 后为空即缺值」的口径收成 null，
+   * 让读侧兜底与设置页回显都看不到空串；必填字段仍由 validate 拒绝。
+   */
+  private KindConfig normalize(KindConfig config) {
+    if (config instanceof AsrConfig asr) {
+      return new AsrConfig(asr.url(), asr.model(), blankToNull(asr.language()),
+          blankToNull(asr.format()), asr.sampleRate(), asr.enableTurnDetection(),
+          asr.turnDetectionType(), asr.turnDetectionThreshold(),
+          asr.turnDetectionSilenceDurationMs());
+    }
     return config;
+  }
+
+  private static String blankToNull(String value) {
+    return (value == null || value.trim().isEmpty()) ? null : value.trim();
   }
 
   public String write(KindConfig config) {

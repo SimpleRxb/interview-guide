@@ -82,6 +82,20 @@ class KindConfigCodecTest {
     }
 
     @Test
+    @DisplayName("ASR 的 language/format 存成空串时归一为 null，不会流进 SDK 参数")
+    void normalizesBlankAsrOptionalTextToNull() {
+      AsrConfig parsed = (AsrConfig) codec.parse(ProviderKind.ASR,
+          "{\"url\":\"wss://example.com/realtime\",\"model\":\"qwen3-asr-flash-realtime\","
+              + "\"language\":\"\",\"format\":\"   \",\"sampleRate\":16000,"
+              + "\"enableTurnDetection\":true,\"turnDetectionSilenceDurationMs\":1000}");
+
+      assertThat(parsed.language()).isNull();
+      assertThat(parsed.format()).isNull();
+      // 往返一次后库里不会再留空串
+      assertThat(codec.write(parsed)).doesNotContain("\"language\":\"\"");
+    }
+
+    @Test
     @DisplayName("向量维度必须与 vector_store 列一致")
     void rejectsUnexpectedDimensions() {
       assertThatThrownBy(() -> codec.parse(ProviderKind.EMBEDDING,

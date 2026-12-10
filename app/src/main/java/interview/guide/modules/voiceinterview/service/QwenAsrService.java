@@ -69,14 +69,22 @@ public class QwenAsrService {
         AsrConfig asr = new AsrConfig(
                 src.url(),
                 src.model(),
-                src.language() != null ? src.language() : "zh",
-                src.format() != null ? src.format() : "pcm",
+                defaultIfBlank(src.language(), "zh"),
+                defaultIfBlank(src.format(), "pcm"),
                 src.sampleRate() != null ? src.sampleRate() : 16000,
                 src.enableTurnDetection() != null ? src.enableTurnDetection() : true,
-                src.turnDetectionType() != null ? src.turnDetectionType() : "server_vad",
+                defaultIfBlank(src.turnDetectionType(), "server_vad"),
                 src.turnDetectionThreshold() != null ? src.turnDetectionThreshold() : 0.0f,
                 src.turnDetectionSilenceDurationMs() != null ? src.turnDetectionSilenceDurationMs() : 1000);
         return new ActiveAsr(resolved.apiKey(), asr);
+    }
+
+    /**
+     * 文本分量空值收口：KindConfigCodec 归一之前库里可能存着 ""，只判 null 会把空串
+     * 原样送进 SDK（表现为识别语言/音频格式未设置）。空串与 null 同样走默认兜底。
+     */
+    private static String defaultIfBlank(String value, String fallback) {
+        return (value == null || value.isBlank()) ? fallback : value.trim();
     }
 
     private record ActiveAsr(String apiKey, AsrConfig config) {
@@ -282,6 +290,13 @@ public class QwenAsrService {
 
                 } catch (Exception e) {
                     log.error("[Session: {}] Failed to establish connection", sessionId, e);
+                    // connect() 成功后任何后续异常都要先关连接，否则每次泄漏一条 DashScope WebSocket
+                    try {
+                        conversation.close();
+                    } catch (Exception closeError) {
+                        log.debug("[Session: {}] Failed to close ASR connection after error", sessionId,
+                            closeError);
+                    }
                     sessions.compute(sessionId, (id, existing) -> {
                         if (existing != null && existing.getConversation() == conversation) {
                             return null;

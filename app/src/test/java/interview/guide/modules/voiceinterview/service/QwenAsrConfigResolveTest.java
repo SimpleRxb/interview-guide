@@ -35,7 +35,11 @@ class QwenAsrConfigResolveTest {
     return registry;
   }
 
-  /** 已配置 ASR，但可空分量按入参决定（传 null 即模拟库里缺键的行）。url/model 是写侧必填，固定给值。 */
+  /**
+   * 已配置 ASR，但可空分量按入参决定（传 null 即模拟库里缺键的行）。
+   * url/model 是写侧必填、读侧不许兜底：stub 里刻意传 null，否则"不兜底"的断言
+   * 会因为桩值恰好等于历史默认串而永远不可能红。
+   */
   private LlmProviderRegistry registryWithAsr(String language, String format, Integer sampleRate,
                                               Boolean enableTurnDetection, String turnDetectionType,
                                               Float turnDetectionThreshold,
@@ -44,8 +48,7 @@ class QwenAsrConfigResolveTest {
     when(registry.requireActive(eq(ProviderKind.ASR))).thenReturn(
       new LlmProviderRegistry.ResolvedConfig(1L, ProviderCode.DASHSCOPE, "百炼语音",
         "wss://dashscope.aliyuncs.com/api-ws/v1/realtime", "test-api-key",
-        new AsrConfig("wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
-          "qwen3-asr-flash-realtime", language, format, sampleRate,
+        new AsrConfig(null, null, language, format, sampleRate,
           enableTurnDetection, turnDetectionType, turnDetectionThreshold, turnDetectionSilenceDurationMs),
         LocalDateTime.now()));
     return registry;
@@ -117,9 +120,21 @@ class QwenAsrConfigResolveTest {
       assertThat(asr.turnDetectionType()).isEqualTo("server_vad");
       assertThat(asr.turnDetectionThreshold()).isEqualTo(0.0f);
       assertThat(asr.turnDetectionSilenceDurationMs()).isEqualTo(1000);
-      // url/model 不给默认值：缺失应当在保存时被 validate 拒掉，而不是运行期悄悄补上
-      assertThat(asr.url()).isEqualTo("wss://dashscope.aliyuncs.com/api-ws/v1/realtime");
-      assertThat(asr.model()).isEqualTo("qwen3-asr-flash-realtime");
+      // url/model 不给默认值：缺失应当在保存时被 validate 拒掉，而不是运行期悄悄补上。
+      // 桩值传 null，这条断言才真的能红（条目 32）。
+      assertThat(asr.url()).isNull();
+      assertThat(asr.model()).isNull();
+    }
+
+    @Test
+    @DisplayName("库里存空串时与 null 同样走默认兜底，不把空串送进 SDK")
+    void blankOptionalComponentsFallBackToDefaults() throws Exception {
+      AsrConfig asr = resolveConfig(
+        registryWithAsr("", "   ", 16000, true, "  ", 0.0f, 1000));
+
+      assertThat(asr.language()).isEqualTo("zh");
+      assertThat(asr.format()).isEqualTo("pcm");
+      assertThat(asr.turnDetectionType()).isEqualTo("server_vad");
     }
 
     @Test
@@ -138,6 +153,18 @@ class QwenAsrConfigResolveTest {
     }
   }
 
+  /** 建连路径会把 url/model 直接喂给 SDK 参数构造器，null 会在 service 内 NPE，故单独给完整桩。 */
+  private LlmProviderRegistry registryWithConnectableAsr() {
+    LlmProviderRegistry registry = mock(LlmProviderRegistry.class);
+    when(registry.requireActive(eq(ProviderKind.ASR))).thenReturn(
+      new LlmProviderRegistry.ResolvedConfig(1L, ProviderCode.DASHSCOPE, "百炼语音",
+        "wss://dashscope.aliyuncs.com/api-ws/v1/realtime", "test-api-key",
+        new AsrConfig("wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
+          "qwen3-asr-flash-realtime", "zh", "pcm", 16000, true, "server_vad", 0.0f, 1000),
+        LocalDateTime.now()));
+    return registry;
+  }
+
   @Nested
   @DisplayName("每次建连都重新解析")
   class ResolvePerConnection {
@@ -145,7 +172,7 @@ class QwenAsrConfigResolveTest {
     @Test
     @DisplayName("两次建转会话会查两次库，改配置无需重启或 reload")
     void reResolvesOnEveryConnect() {
-      LlmProviderRegistry registry = registryWithAsr("zh", "pcm", 16000, true, "server_vad", 0.0f, 1000);
+      LlmProviderRegistry registry = registryWithConnectableAsr();
       QwenAsrService service = new QwenAsrService(registry);
 
       service.startTranscription("s1", x -> { }, x -> { });

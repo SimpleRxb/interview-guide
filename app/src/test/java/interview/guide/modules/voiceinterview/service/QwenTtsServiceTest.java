@@ -54,14 +54,17 @@ class QwenTtsServiceTest {
         return registry;
     }
 
-    /** 可空分量按入参决定（传 null 即模拟库里缺键的行），model 由写侧 validate 保证，固定给值。 */
+    /**
+     * 可空分量按入参决定（传 null 即模拟库里缺键的行）。model 由写侧 validate 保证、读侧不许兜底，
+     * 桩里刻意传 null，否则"不兜底"的断言会因桩值等于历史默认串而永远不可能红（条目 32）。
+     */
     private TtsConfig resolveTtsConfig(String voice, String format, Integer sampleRate, String mode,
                                        String languageType, Float speechRate, Integer volume) throws Exception {
         LlmProviderRegistry registry = mock(LlmProviderRegistry.class);
         when(registry.requireActive(ProviderKind.TTS)).thenReturn(
             new LlmProviderRegistry.ResolvedConfig(1L, ProviderCode.DASHSCOPE, "百炼语音",
                 "wss://dashscope.aliyuncs.com/api-ws/v1/realtime", "test-api-key",
-                new TtsConfig("qwen3-tts-flash-realtime", voice, format, sampleRate,
+                new TtsConfig(null, voice, format, sampleRate,
                     mode, languageType, speechRate, volume),
                 LocalDateTime.now()));
         // resolve 是私有收口点，建连参数直接取它的返回值，用反射断言等价于断言"建连拿到了什么"
@@ -170,8 +173,8 @@ class QwenTtsServiceTest {
         assertThat(tts.languageType()).isEqualTo("Chinese");
         assertThat(tts.speechRate()).isEqualTo(1.0f);
         assertThat(tts.volume()).isEqualTo(60);
-        // model 不给默认值：缺失应当在保存时被 validate 拒掉，而不是运行期悄悄补上
-        assertThat(tts.model()).isEqualTo("qwen3-tts-flash-realtime");
+        // model 不给默认值：缺失应当在保存时被 validate 拒掉，而不是运行期悄悄补上（桩值为 null）
+        assertThat(tts.model()).isNull();
     }
 
     @Test

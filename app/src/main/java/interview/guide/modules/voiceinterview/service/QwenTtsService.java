@@ -25,8 +25,9 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Qwen TTS Realtime Service (WebSocket-based)
  *
- * Provides real-time text-to-speech synthesis using Alibaba Cloud DashScope's
- * qwen-tts-realtime model via WebSocket API.
+ * Provides real-time text-to-speech synthesis over the DashScope WebSocket API.
+ * The model is not hard-coded here: it is chosen by the active TTS binding,
+ * see {@code LlmProviderRegistry#requireActive(ProviderKind.TTS)}.
  *
  * Key Features:
  * - WebSocket-based real-time TTS synthesis
