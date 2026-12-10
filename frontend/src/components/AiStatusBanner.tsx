@@ -24,7 +24,7 @@ export default function AiStatusBanner({ needs }: { needs: ProviderKind[] }) {
   if (!status) return null;
 
   const missing = missingKinds(status, needs);
-  const text = bannerText(missing, status);
+  const text = bannerText(missing);
   if (!text) return null;
 
   return (

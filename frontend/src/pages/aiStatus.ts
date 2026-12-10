@@ -28,11 +28,8 @@ function toKindStatus(status: AiStatus, kind: ProviderKind): KindStatus | undefi
   }
 }
 
-/**
- * 文案只由缺失项决定，status 是 brief 定下的调用形状（Task 14/15 传的是同一个对象），
- * 当前文案用不到它，因此按 TS 约定加下划线前缀让 noUnusedParameters 放行。
- */
-export function bannerText(missing: ProviderKind[], _status: AiStatus): string | null {
+/** 文案只由缺失项决定：引导语固定指向设置页，effect 取第一个缺失项的后果句。 */
+export function bannerText(missing: ProviderKind[]): string | null {
   if (missing.length === 0) return null;
   const names = missing.map((kind) => KIND_LABELS[kind]).join('、');
   const effect = ACTIONS[missing[0]];
