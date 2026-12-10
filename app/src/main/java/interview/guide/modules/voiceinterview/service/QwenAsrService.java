@@ -6,10 +6,10 @@ import com.alibaba.dashscope.audio.omni.OmniRealtimeConversation;
 import com.alibaba.dashscope.audio.omni.OmniRealtimeModality;
 import com.alibaba.dashscope.audio.omni.OmniRealtimeParam;
 import com.alibaba.dashscope.audio.omni.OmniRealtimeTranscriptionParam;
-import com.alibaba.dashscope.exception.NoApiKeyException;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import interview.guide.common.ai.LlmProviderRegistry;
+import interview.guide.common.exception.BusinessException;
 import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.llmprovider.model.AsrConfig;
 import interview.guide.modules.llmprovider.model.ProviderKind;
@@ -35,15 +35,16 @@ import java.util.function.Consumer;
  *
  * Key Features:
  * - Multi-session management with thread-safe concurrent map
- * - Server-side VAD with 400ms silence duration for automatic sentence detection
+ * - Server-side VAD for automatic sentence detection
  * - Callback-based result handling for real-time transcription updates
  * - Automatic resource cleanup on session termination
  *
  * Configuration:
- * - Model: qwen3-asr-flash-realtime
- * - Audio format: PCM, 16kHz sample rate
- * - Language: Chinese (zh)
- * - VAD: Enabled with server_vad type
+ * - Connection settings (url/model), audio settings (language/format/sampleRate) and VAD settings
+ *   are read on every connect from the currently active ASR row in llm_provider_config.
+ * - Optional components missing from that row fall back to the historical yaml defaults
+ *   (zh / pcm / 16000 / server_vad / 0.0f / 1000ms), never to null.
+ * - When no ASR provider is active the service throws BusinessException(AI_NOT_CONFIGURED, 7006).
  *
  * @see OmniRealtimeConversation
  * @see OmniRealtimeCallback
@@ -61,7 +62,21 @@ public class QwenAsrService {
     /** 每次建连时解析，用户在设置页改完立即生效，不需要重启或手动 reload。 */
     private ActiveAsr resolveActiveAsr() {
         LlmProviderRegistry.ResolvedConfig resolved = llmProviderRegistry.requireActive(ProviderKind.ASR);
-        return new ActiveAsr(resolved.apiKey(), (AsrConfig) resolved.config());
+        AsrConfig src = (AsrConfig) resolved.config();
+        // 可空分量在此收口补齐：OmniRealtimeConfig 的 enableTurnDetection/turnDetectionThreshold/
+        // turnDetectionSilenceDurationMs 形参是 primitive，null 会在建连线程里拆箱 NPE。
+        // url/model 由 KindConfigCodec.validate 保证写侧必填，不给默认值。
+        AsrConfig asr = new AsrConfig(
+                src.url(),
+                src.model(),
+                src.language() != null ? src.language() : "zh",
+                src.format() != null ? src.format() : "pcm",
+                src.sampleRate() != null ? src.sampleRate() : 16000,
+                src.enableTurnDetection() != null ? src.enableTurnDetection() : true,
+                src.turnDetectionType() != null ? src.turnDetectionType() : "server_vad",
+                src.turnDetectionThreshold() != null ? src.turnDetectionThreshold() : 0.0f,
+                src.turnDetectionSilenceDurationMs() != null ? src.turnDetectionSilenceDurationMs() : 1000);
+        return new ActiveAsr(resolved.apiKey(), asr);
     }
 
     private record ActiveAsr(String apiKey, AsrConfig config) {
@@ -94,7 +109,8 @@ public class QwenAsrService {
      * @param sessionId Unique identifier for this session
      * @param onFinal Callback when a sentence/segment is finalized ({@code completed} event)
      * @param onError Callback invoked when errors occur
-     * @throws IllegalStateException if session already exists or service not initialized
+     * @throws IllegalStateException if the session id is already registered
+     * @throws BusinessException AI_NOT_CONFIGURED (7006) when no ASR provider is active
      */
     public void startTranscription(String sessionId, Consumer<String> onFinal, Consumer<Throwable> onError) {
         startTranscription(sessionId, onFinal, null, onError);

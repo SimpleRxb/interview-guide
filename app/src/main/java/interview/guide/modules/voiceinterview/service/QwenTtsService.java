@@ -36,10 +36,11 @@ import java.util.concurrent.atomic.AtomicReference;
  * - Support for Chinese language with configurable voice, speech rate, and volume
  *
  * Configuration:
- * - Model: qwen-tts-realtime
- * - Voice: Configurable (Cherry, Serena, Ethan, etc.)
- * - Audio format: PCM, 24kHz sample rate
- * - Mode: commit (user-controlled)
+ * - Voice/mode/languageType/speechRate/volume are read on every synthesis from the currently active
+ *   TTS row in llm_provider_config, never from application.yml.
+ * - Optional components missing from that row fall back to the historical yaml defaults
+ *   (Cherry / pcm / 24000 / commit / Chinese / 1.0f / 60), never to null.
+ * - When no TTS provider is active synthesize throws BusinessException(AI_NOT_CONFIGURED, 7006).
  *
  * @see QwenTtsRealtime
  * @see QwenTtsRealtimeCallback
@@ -49,20 +50,30 @@ import java.util.concurrent.atomic.AtomicReference;
 public class QwenTtsService {
 
     private final LlmProviderRegistry llmProviderRegistry;
-    private final VoiceInterviewProperties voiceInterviewProperties;
     private final int connectTimeoutSeconds;
 
     public QwenTtsService(LlmProviderRegistry llmProviderRegistry,
                           VoiceInterviewProperties voiceInterviewProperties) {
         this.llmProviderRegistry = llmProviderRegistry;
-        this.voiceInterviewProperties = voiceInterviewProperties;
         this.connectTimeoutSeconds = Math.max(1, voiceInterviewProperties.getTtsConnectTimeoutSeconds());
     }
 
     /** 每次建连时解析，用户在设置页改完立即生效，不需要重启或手动 reload。 */
     private ActiveTts resolveActiveTts() {
         LlmProviderRegistry.ResolvedConfig resolved = llmProviderRegistry.requireActive(ProviderKind.TTS);
-        return new ActiveTts(resolved.apiKey(), (TtsConfig) resolved.config());
+        TtsConfig src = (TtsConfig) resolved.config();
+        // 可空分量补齐为删库前的 yaml 默认值：SDK 的 speechRate/volume 是包装类型，null 不会 NPE，
+        // 但会被静默省略、走上游默认，等于配置丢失。model 由 validate 保证写侧必填，不给默认值。
+        TtsConfig tts = new TtsConfig(
+                src.model(),
+                src.voice() != null ? src.voice() : "Cherry",
+                src.format() != null ? src.format() : "pcm",
+                src.sampleRate() != null ? src.sampleRate() : 24000,
+                src.mode() != null ? src.mode() : "commit",
+                src.languageType() != null ? src.languageType() : "Chinese",
+                src.speechRate() != null ? src.speechRate() : 1.0f,
+                src.volume() != null ? src.volume() : 60);
+        return new ActiveTts(resolved.apiKey(), tts);
     }
 
     private record ActiveTts(String apiKey, TtsConfig config) {
