@@ -1,22 +1,46 @@
 # RAG 测评专用 Profile（P1-01 基线固定配置，入库、不含密钥）
 # 基线口径：Chunk 800（生产默认 TokenTextSplitter）+ 关闭 Query 改写
 # 对照口径（开启改写）通过环境变量 APP_AI_RAG_REWRITE_ENABLED=true 覆盖，作为独立 run
-app:
-  ai:
-    rag:
-      rewrite:
-        enabled: ${APP_AI_RAG_REWRITE_ENABLED:false}
+#
+# 主 application.yml 已不再提供 datasource / app.storage，测评连的是本机开发环境实例，
+# 因此在这里补全（仍走 ${VAR:默认} 骨架，不写真实密钥）。
 
-# Redis 隔离：测评默认使用独立 database 1，避免消费开发环境 Stream 消息
-# （完整覆盖主配置的 redisson config 字符串；REDIS_DATABASE=0 会被测评测试的启动守卫拒绝）
 spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:interview_guide}
+    username: ${POSTGRES_USER:postgres}
+    password: ${POSTGRES_PASSWORD:123456}
+
+  # Redis 隔离：测评默认使用独立 database 1，避免消费开发环境 Stream 消息
+  # （完整覆盖主配置的 redisson config 字符串；REDIS_DATABASE=0 会被测评测试的启动守卫拒绝）
   redis:
     redisson:
       config: |
         singleServerConfig:
           address: "redis://${REDIS_HOST:localhost}:${REDIS_PORT:6379}"
+          password: ${REDIS_PASSWORD:}
           database: ${REDIS_DATABASE:1}
           connectionMinimumIdleSize: 5
           connectionPoolSize: 20
           subscriptionConnectionMinimumIdleSize: 1
           subscriptionConnectionPoolSize: 10
+
+app:
+  storage:
+    endpoint: ${APP_STORAGE_ENDPOINT:http://localhost:9000}
+    access-key: ${APP_STORAGE_ACCESS_KEY:rustfsadmin}
+    secret-key: ${APP_STORAGE_SECRET_KEY:rustfsadmin}
+    bucket: ${APP_STORAGE_BUCKET:interview-guide}
+  ai:
+    security:
+      api-key-encryption-key: ${APP_AI_CONFIG_ENCRYPTION_KEY:}
+    providers:
+      dashscope:
+        base-url: ${AI_BAILIAN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+        api-key: ${AI_BAILIAN_API_KEY}
+        model: ${AI_MODEL:qwen3.5-flash}
+        # 被测库里的向量是 1024 维，换模型会让检索直接失配
+        embedding-model: ${AI_EMBEDDING_MODEL:text-embedding-v3}
+    rag:
+      rewrite:
+        enabled: ${APP_AI_RAG_REWRITE_ENABLED:false}

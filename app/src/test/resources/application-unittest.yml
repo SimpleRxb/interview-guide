@@ -1,0 +1,63 @@
+# 单元测试 / 集成测试专用 Profile（原 application-test.yml）
+# 改名原因：main/resources 下现在有一个部署用的 application-test.yml（测试环境），
+# 同名会靠 classpath 顺序决胜负，测试和部署互相覆盖。
+#
+# 原文件的 ai.openai 块缩进错位（model 掉到 openai 下、temperature 悬空），
+# YAML 根本解析不过，这就是 VoiceInterviewIntegrationTest 被 @Disabled 的直接原因，此处一并修正。
+
+spring:
+  datasource:
+    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.H2Dialect
+        format_sql: true
+
+  flyway:
+    enabled: false
+
+  redis:
+    redisson:
+      config: |
+        singleServerConfig:
+          address: "redis://localhost:6379"
+          database: 0
+
+  ai:
+    openai:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode
+      api-key: test-api-key
+      chat:
+        options:
+          model: qwen3.5-flash
+          temperature: 0.2
+      embedding:
+        options:
+          model: text-embedding-v3
+
+# 主配置已不再提供 app.storage 与 dashscope 的 key/encryption-key，
+# 缺失会让 S3 客户端 URI.create(null) 直接 NPE、占位符解析失败，测试环境给假值即可。
+app:
+  storage:
+    endpoint: http://localhost:9000
+    access-key: test-access-key
+    secret-key: test-secret-key
+    bucket: interview-guide-test
+  ai:
+    security:
+      api-key-encryption-key: test-encryption-key
+    providers:
+      dashscope:
+        # base-url 已从主配置移出，缺失会让播种跳过 dashscope
+        base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+        api-key: test-api-key
+        model: qwen3.5-flash
+        embedding-model: text-embedding-v3

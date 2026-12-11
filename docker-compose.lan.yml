@@ -1,0 +1,174 @@
+# 局域网单机部署：前后端 + PostgreSQL + Redis + RustFS 全部跑在同一台机器
+#
+# 用法（在服务器项目根目录）：
+#   cp .env.lan.example .env.lan   # 把所有 change_me 换成真实值
+#   docker compose --env-file .env.lan -f docker-compose.lan.yml up -d --build
+#   docker compose --env-file .env.lan -f docker-compose.lan.yml logs -f app
+#
+# .env.lan 必填（缺失会直接拒绝启动，不会静默连不上）：
+#   POSTGRES_PASSWORD / REDIS_PASSWORD
+#   RUSTFS_ACCESS_KEY / RUSTFS_SECRET_KEY / RUSTFS_RPC_SECRET
+#   AI_BAILIAN_API_KEY / APP_AI_CONFIG_ENCRYPTION_KEY
+#
+# 地址分两类，不要混用：
+#   - 容器互访走服务名（postgres / redis / rustfs），不占宿主端口、不经 NAT 回环
+#   - 只有浏览器要访问的地址才写 LAN_HOST：前端 80、对象存储 9000
+#   APP_STORAGE_ENDPOINT 必须两类都满足——容器内要能上传，浏览器也要能打开链接。
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: interview-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.lan}
+      POSTGRES_DB: ${POSTGRES_DB:-interview_guide}
+    volumes:
+      - lan_postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    # 默认不对局域网开放，避免简历库直接可连。要用 DBeaver 连时再打开：
+    # ports:
+    #   - "${LAN_HOST:-192.168.31.177}:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7
+    container_name: interview-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.lan}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - lan_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  rustfs:
+    image: rustfs/rustfs:1.0.0-rc.6
+    container_name: interview-rustfs
+    restart: unless-stopped
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?Set RUSTFS_ACCESS_KEY in .env.lan}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY in .env.lan}
+      RUSTFS_RPC_SECRET: ${RUSTFS_RPC_SECRET:?Set RUSTFS_RPC_SECRET in .env.lan}
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "${LAN_HOST:-192.168.31.177}:9000:9000"
+      # 控制台只在需要手工建桶/改策略时临时打开，用完关掉：
+      # - "${LAN_HOST:-192.168.31.177}:9001:9001"
+    volumes:
+      - lan_rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "/usr/bin/curl", "--fail", "--silent", "http://localhost:9000/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # 应用只建桶不设读策略（FileStorageService.createBucket），而 getFileUrl 返回未签名
+  # 链接，桶不公开则浏览器打不开附件。这里补一次策略，用 download 而非 public：可读不可写。
+  bucket-init:
+    image: minio/mc
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      set -eu;
+      until /usr/bin/mc alias set rs http://rustfs:9000 $${RUSTFS_ACCESS_KEY} $${RUSTFS_SECRET_KEY}; do
+        echo 'waiting for rustfs'; sleep 3;
+      done;
+      /usr/bin/mc ls rs/$${APP_STORAGE_BUCKET:-interview-guide} > /dev/null 2>&1 ||
+        /usr/bin/mc mb rs/$${APP_STORAGE_BUCKET:-interview-guide};
+      /usr/bin/mc anonymous set download rs/$${APP_STORAGE_BUCKET:-interview-guide};
+      /usr/bin/mc anonymous get rs/$${APP_STORAGE_BUCKET:-interview-guide}
+      "
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?Set RUSTFS_ACCESS_KEY in .env.lan}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY in .env.lan}
+      APP_STORAGE_BUCKET: ${APP_STORAGE_BUCKET:-interview-guide}
+
+  app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    image: interview-guide/app:latest
+    container_name: interview-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      bucket-init:
+        condition: service_completed_successfully
+    environment:
+      # prod：连接项一律 ${VAR} 不兜底，漏配直接启动失败，比静默连到错误实例好排查。
+      SPRING_PROFILES_ACTIVE: prod
+
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-interview_guide}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.lan}
+
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.lan}
+
+      # 虚拟线程下并发会同时争用数据库连接，进程内默认 20，容量不足时上调
+      APP_DB_POOL_MAX_SIZE: ${APP_DB_POOL_MAX_SIZE:-20}
+
+      APP_STORAGE_ENDPOINT: ${APP_STORAGE_ENDPOINT:?Set APP_STORAGE_ENDPOINT to http://<LAN_HOST>:9000}
+      APP_STORAGE_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?Set RUSTFS_ACCESS_KEY in .env.lan}
+      APP_STORAGE_SECRET_KEY: ${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY in .env.lan}
+      APP_STORAGE_BUCKET: ${APP_STORAGE_BUCKET:-interview-guide}
+      APP_STORAGE_REGION: ${APP_STORAGE_REGION:-us-east-1}
+
+      AI_BAILIAN_API_KEY: ${AI_BAILIAN_API_KEY:?Set AI_BAILIAN_API_KEY in .env.lan}
+      AI_MODEL: ${AI_MODEL:-qwen3.5-flash}
+      APP_AI_CONFIG_ENCRYPTION_KEY: ${APP_AI_CONFIG_ENCRYPTION_KEY:?Set APP_AI_CONFIG_ENCRYPTION_KEY in .env.lan}
+
+      # 语音面试 WS 握手复用这份白名单，协议 / 域名 / 端口都要与浏览器地址栏完全一致
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS to http://<LAN_HOST>}
+
+      # Dockerfile 的 ENTRYPOINT 没有 -Xmx，容器也无内存上限时 JVM 按宿主机内存取 1/4，
+      # 规格偏小容易被 OOMKilled。这里显式锁住堆，配合 mem_limit 使用。
+      JAVA_TOOL_OPTIONS: ${APP_JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=65.0 -XX:+ExitOnOutOfMemoryError}
+
+      APP_INTERVIEW_FOLLOW_UP_COUNT: ${APP_INTERVIEW_FOLLOW_UP_COUNT:-1}
+      APP_INTERVIEW_EVALUATION_BATCH_SIZE: ${APP_INTERVIEW_EVALUATION_BATCH_SIZE:-8}
+    mem_limit: ${APP_MEM_LIMIT:-2g}
+    volumes:
+      # 设置页维护的 Provider 配置写在容器内 ~/.interview-guide，不挂卷则容器重建后丢失
+      - lan_app_llm_config:/root/.interview-guide
+    # 只经前端 Nginx 访问，后端 8080 不对局域网开放。需要在服务器本机直连 API 调试时再打开：
+    # ports:
+    #   - "8080:8080"
+
+  frontend:
+    build: ./frontend
+    image: interview-guide/frontend:latest
+    container_name: interview-frontend
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+
+volumes:
+  lan_postgres_data:
+  lan_redis_data:
+  lan_rustfs_data:
+  lan_app_llm_config:

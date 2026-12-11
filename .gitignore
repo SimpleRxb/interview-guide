@@ -10,12 +10,13 @@ build
 /app/bin
 # Environment variables
 .env
+.env.*
+!.env.example
+!.env.lan.example
 test-output.txt
 # IDEA code analysis
 qodana.yaml
 
-app/src/main/resources/application-dev.yml
-/docs
 SETUP_API_KEYS.md
 
 # AI Assistant documentation

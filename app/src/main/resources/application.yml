@@ -30,6 +30,10 @@ spring:
     import: optional:classpath:voice-interview-opening.yml
   application:
     name: ai-interview-platform
+  # 环境由 SPRING_PROFILES_ACTIVE 单个变量选择，四个 profile 都打进 jar，切换不需要重新构建镜像。
+  # 未显式指定时按本机 bootRun + docker-compose.dev.yml 的 dev 处理。
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
 
   # 启用虚拟线程 (Java 21+)
   # 显著提升 I/O 密集型场景的并发能力，特别适合 AI 调用和 SSE 长连接
@@ -37,12 +41,8 @@ spring:
     virtual:
       enabled: true
 
-  # PostgreSQL数据库配置
+  # 连接串、账号、连接池按环境不同，全部在 application-<profile>.yml 中
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:interview_guide}
-    username: ${POSTGRES_USER:postgres}
-    # 与 docker-compose.dev.yml 中 postgres 服务默认一致（本地只起依赖容器 + bootRun 时无需改）
-    password: ${POSTGRES_PASSWORD:123456}
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -66,17 +66,7 @@ spring:
       max-request-size: 50MB
   
 
-  # Redisson配置 (使用 spring.redis.redisson，参考官方文档)
-  redis:
-    redisson:
-      config: |
-        singleServerConfig:
-          address: "redis://${REDIS_HOST:localhost}:${REDIS_PORT:6379}"
-          database: ${REDIS_DATABASE:0}
-          connectionMinimumIdleSize: 10
-          connectionPoolSize: 64
-          subscriptionConnectionMinimumIdleSize: 1
-          subscriptionConnectionPoolSize: 50
+  # Redisson 的 address / password / database 按环境不同，整段配置放在 application-<profile>.yml
   
   # Spring AI 配置（chat + embedding 统一由 app.ai.providers 驱动，不使用自动配置）
   ai:
@@ -89,18 +79,19 @@ spring:
       pgvector:
         index-type: HNSW
         distance-type: COSINE_DISTANCE
-        dimensions: 1024  # text-embedding-v3实际生成的向量维度
+        # 与 vector_store.embedding public.vector(1024) 对齐（V1__init_schema.sql），
+        # 换环境/换模型都不能改，改了要和 Flyway 迁移一起走
+        dimensions: 1024
         initialize-schema: false # schema 统一由 Flyway 管理
         remove-existing-vector-store-table: false  # 保留现有表和数据
 
 # Application custom configuration
 app:
   ai:
-    default-provider: dashscope
-    default-embedding-provider: dashscope
-    embedding-dimensions: ${APP_AI_EMBEDDING_DIMENSIONS:1024}
+    # default-provider / default-embedding-provider / embedding-dimensions 与各 provider 的
+    # base-url / embedding-model 属于"这套环境用哪家模型"，见 application-<profile>.yml
     security:
-      api-key-encryption-key: ${APP_AI_CONFIG_ENCRYPTION_KEY:}
+      # 加密密钥本身在 application-<profile>.yml，这里只留策略开关
       require-encryption-key: ${APP_AI_CONFIG_REQUIRE_ENCRYPTION_KEY:true}
       allow-fallback-encryption-key: ${APP_AI_CONFIG_ALLOW_FALLBACK_ENCRYPTION_KEY:false}
     # 运行时可写的 Provider 配置落点（与 classpath 主 application.yml 隔离）。
@@ -110,15 +101,10 @@ app:
     agent-utils:
       skills-root: ${APP_AI_AGENT_UTILS_SKILLS_ROOT:classpath:skills}
     providers:
-      dashscope:
-        base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-        api-key: ${AI_BAILIAN_API_KEY}
-        model: ${AI_MODEL:qwen3.5-flash}
-        embedding-model: text-embedding-v3
-        embedding-dimensions: 1024
-        supports-embedding: true
+      # dashscope 的 api-key / model / base-url / embedding-model 按环境不同，
+      # 全部在 application-<profile>.yml 中声明（首次启动表为空时播种进 llm_providers）
       lmstudio:
-        base-url: http://localhost:1234
+        # base-url 按环境不同：本机直跑 localhost，容器里要靠宿主机地址
         api-key: ${PROVIDER_LMSTUDIO_API_KEY:lm-studio}
         model: qwen2.5-7b-instruct
         supports-embedding: false
@@ -211,15 +197,8 @@ app:
     max-concurrent: ${APP_KNOWLEDGE_BASE_UPLOAD_MAX_CONCURRENT:4}
 
   # RustFS (S3兼容) 存储配置
-  storage:
-    endpoint: ${APP_STORAGE_ENDPOINT:http://localhost:9000}
-    access-key: ${APP_STORAGE_ACCESS_KEY:}
-    secret-key: ${APP_STORAGE_SECRET_KEY:}
-    bucket: ${APP_STORAGE_BUCKET:interview-guide}
-    region: ${APP_STORAGE_REGION:us-east-1}
-    api-call-timeout: ${APP_STORAGE_API_CALL_TIMEOUT:60s}
-    api-call-attempt-timeout: ${APP_STORAGE_API_CALL_ATTEMPT_TIMEOUT:20s}
-    auto-create-bucket: ${APP_STORAGE_AUTO_CREATE_BUCKET:true}
+  # endpoint / access-key / secret-key / bucket / region / 超时 / 是否自动建桶
+  # 整套按环境不同，全部在 application-<profile>.yml 中
 
   document-parse:
     timeout: ${APP_DOCUMENT_PARSE_TIMEOUT:2m}
@@ -246,9 +225,7 @@ app:
         batch-size: ${APP_ASYNC_RECOVERY_RESUME_BATCH_SIZE:10}
         max-recovery-count: ${APP_ASYNC_RECOVERY_RESUME_MAX_RECOVERY_COUNT:3}
 
-  # CORS配置 - React前端
-  cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174,http://localhost:80,http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:80}
+  # CORS 白名单按环境区分，见 application-<profile>.yml 的 app.cors.allowed-origins
 
   # Voice interview configuration
   voice-interview:
@@ -298,7 +275,7 @@ app:
       asr:
         url: wss://dashscope.aliyuncs.com/api-ws/v1/realtime
         model: qwen3-asr-flash-realtime
-        api-key: ${AI_BAILIAN_API_KEY}
+        api-key: ${app.ai.providers.dashscope.api-key}
         language: zh
         format: pcm
         sample-rate: 16000
@@ -312,7 +289,7 @@ app:
       # 音色列表文档：https://help.aliyun.com/zh/model-studio/qwen-tts-realtime
       tts:
         model: qwen3-tts-flash-realtime
-        api-key: ${AI_BAILIAN_API_KEY}
+        api-key: ${app.ai.providers.dashscope.api-key}
         voice: Cherry
         format: pcm
         sample-rate: 24000

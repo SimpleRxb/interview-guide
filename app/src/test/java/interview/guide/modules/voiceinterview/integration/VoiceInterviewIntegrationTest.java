@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * </ul>
  */
 @SpringBootTest
-@ActiveProfiles("test")
+@ActiveProfiles("unittest")
 @org.junit.jupiter.api.Disabled(
     "Pending: 测试环境下 application-test.yml 的 app.ai.providers 配置漂移，Spring context 启动后 "
         + "VoiceInterviewService.createSession 通过 LlmProviderRegistry 解析 module-default provider "

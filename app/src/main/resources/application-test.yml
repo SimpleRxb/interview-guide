@@ -1,0 +1,68 @@
+# 测试环境（单机部署）：PG / Redis / RustFS 装在宿主机 192.168.31.177，容器直接走该 IP。
+# 本文件含真实密钥，已加入 .gitignore，禁止提交；镜像构建时会打进 jar，
+# 因此换环境只需改 SPRING_PROFILES_ACTIVE，不用重新构建。
+
+spring:
+  datasource:
+    url: jdbc:postgresql://192.168.31.177:5432/interview_guide
+    username: simple_rxb
+    password: 20021206
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      # 毫秒数值，不是 Duration
+      connection-timeout: 10000
+  redis:
+    redisson:
+      config: |
+        singleServerConfig:
+          address: "redis://192.168.31.177:6379"
+          password: "123456"
+          database: 0
+          connectionMinimumIdleSize: 10
+          connectionPoolSize: 64
+          subscriptionConnectionMinimumIdleSize: 1
+          subscriptionConnectionPoolSize: 50
+
+logging:
+  level:
+    root: INFO
+    interview.guide: DEBUG
+
+app:
+  storage:
+    # 该地址同时用于后端上传和拼给浏览器的附件链接，必须是浏览器可达的地址，
+    # 不能写 localhost 或容器名
+    endpoint: http://192.168.31.177:9000
+    access-key: wjMLYFyVJLcVygrfSqiR
+    secret-key: uh3XTrJ9NoAsU3jfh95eT0FjYh8QlVgHDnC3KnJ0
+    bucket: interview-guide
+    # S3 客户端行为：区域、调用超时、建桶策略
+    region: us-east-1
+    api-call-timeout: 60s
+    api-call-attempt-timeout: 20s
+    auto-create-bucket: true
+  cors:
+    # 语音面试 WS 握手按协议+IP+端口精确匹配，须与浏览器地址栏一致
+    allowed-origins: http://localhost:5173,http://127.0.0.1:5173,http://192.168.31.177,http://192.168.31.177:5173
+  ai:
+    # 用哪家 Provider 做对话 / 做向量：这里是"空库首次启动"的播种值，
+    # 运行时以 llm_providers 表为准（页面改完立即生效，不用动 yaml）
+    default-provider: dashscope
+    default-embedding-provider: dashscope
+    embedding-dimensions: 1024
+    security:
+      # Provider 配置落库加密密钥，定了就不能再改，否则已保存的 Key 全部解不开
+      api-key-encryption-key: ff394f4bfe3c3fa66afa4df6bd4244915369f554063d39e8e8ef845ace4ce704
+    providers:
+      dashscope:
+        base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+        api-key: sk-ws-H.XIRHPHX.XTQL.MEUCIDAh76n84s9hamLRDI438U67j71LH5JGJU-KcntlazMXAiEA_eE-DygyEx-fS_1G4dU8GzozdnHfPifyTRO_0djjXnA
+        model: qwen4-max
+        # text-embedding-v3 输出 1024 维，与 vector_store.embedding 列对齐
+        embedding-model: text-embedding-v3
+        embedding-dimensions: 1024
+        supports-embedding: true
+      lmstudio:
+        # 服务器上没跑 LM Studio，留空 = 不播种该 provider
+        base-url:
